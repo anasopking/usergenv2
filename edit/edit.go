@@ -80,11 +80,25 @@ func (e *Editor) WithMax(max int) *Editor {
 	return &c
 }
 
+// Deeper returns a copy of e that makes every edit it can (Max 0) with all
+// its knowledges for every username, not only those that know it best, and
+// lets each model write samples endings per username instead of
+// allSamples. It is for when the usual edits run short.
+func (e *Editor) Deeper(samples int) *Editor {
+	c := *e
+	c.opts.Max = 0
+	c.all = true
+	c.samples = samples
+	return &c
+}
+
 // Editor edits usernames with one or more models. It is safe for concurrent
 // use.
 type Editor struct {
 	sources []source
 	opts    Options
+	all     bool // edit with every source, not just the fitting ones
+	samples int  // model writes per source when Max is 0; 0 means allSamples
 }
 
 // source is one model and the vocabulary swapped in from it.
@@ -513,6 +527,13 @@ func (e *Editor) Edit(rng *rand.Rand, name string, dst []string) []string {
 	}
 
 	sources := e.fitting(segs)
+	if e.all {
+		sources = e.sources
+	}
+	samples := allSamples
+	if e.samples > 0 {
+		samples = e.samples
+	}
 	if e.opts.Max == 0 {
 		for _, src := range sources {
 			for _, i := range swappable {
@@ -522,7 +543,7 @@ func (e *Editor) Edit(rng *rand.Rand, name string, dst []string) []string {
 					}
 				}
 			}
-			for range allSamples {
+			for range samples {
 				if len(cuts) > 0 {
 					write(src, name[:cuts[rng.IntN(len(cuts))]])
 				}

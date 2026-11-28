@@ -148,40 +148,66 @@ func editFile(models []*markov.Model, path string, opts edit.Options, wanted int
 	defer out.Close()
 
 	start := time.Now()
-	perName := 0 // every edit, for max
-	if wanted > 0 {
-		perName = int(min((wanted+int64(lines)-1)/int64(lines), maxPerName))
+	r := rounds{
+		e: e, in: in, out: out, h: h, kind: hist.kind(), seen: seen,
+		seed: orRandom(seed), wanted: wanted, bar: bar,
 	}
-	exhausted := make([]bool, lines) // the username has made every edit it can
-	var exhaustedCount atomic.Int64
-	var total, skipped int64
-	for round := 0; ; round++ {
-		if round > 0 && bar != nil {
-			fmt.Fprintf(bar, "%s of %s made so far. %s more to make, so asking each username that has more for up to %s.\n",
-				formatCount(int(total)), formatCount(int(wanted)), formatCount(int(wanted-total)), perNameLabel(perName))
+	if h != nil {
+		r.skipRate = 0.1 // a first guess; each round then uses what the history skipped
+	}
+
+	// Rounds asking each username for its share, then four times as many,
+	// up to maxPerName, with the knowledge that knows it best.
+	if wanted > 0 {
+		exhausted := make([]bool, lines) // the username made all it can at this size
+		var exhaustedCount atomic.Int64
+		perName := int(min((r.aim()+int64(lines)-1)/int64(lines), maxPerName))
+		for !r.done() {
+			say := fmt.Sprintf("asking each username that has more for up to %s edits", formatCount(perName))
+			if _, err := r.run(e.WithMax(perName), say, func(i int) bool { return exhausted[i] },
+				func(i, edits int) {
+					if edits < perName {
+						exhausted[i] = true
+						exhaustedCount.Add(1)
+					}
+				}, nil, max(16, 10*1024/perName)); err != nil {
+				return "", err
+			}
+			if perName >= maxPerName || exhaustedCount.Load() == int64(lines) {
+				break
+			}
+			perName = min(4*perName, maxPerName)
 		}
-		got, skip, err := editRound(e.WithMax(perName), in, out, h, hist.kind(), edit.RunOptions{
-			Seen:  seen,
-			Seed:  orRandom(seed) + uint64(round),
-			Limit: max(wanted-total, 0),
-			Skip:  func(i int) bool { return exhausted[i] },
-			Edited: func(i, edits int) {
-				if perName == 0 || edits < perName {
-					exhausted[i] = true
-					exhaustedCount.Add(1)
-				}
-			},
-		}, total, wanted, bar)
+	}
+
+	// Then every edit, with all the knowledge for every username, letting
+	// the model try more and more endings, for the usernames that still
+	// give new ones.
+	// max takes one such round: going deeper finds more and more, ever more
+	// slowly, so only a number asked for, which bounds it, goes on.
+	depths := deeperSamples
+	if wanted == 0 {
+		depths = depths[:1]
+	}
+	stale := make([]bool, lines) // the username gave nothing new at the last depth
+	for depth, samples := range depths {
+		if r.done() {
+			break
+		}
+		say := "trying every edit with all the knowledge for every username"
+		if depth > 0 {
+			say = fmt.Sprintf("letting the model try %s endings for each username that still gives new ones", formatCount(samples))
+		}
+		made, err := r.run(e.Deeper(samples), say, func(i int) bool { return stale[i] }, nil,
+			func(i, fresh int) { stale[i] = fresh == 0 }, max(16, 64*200/samples))
 		if err != nil {
 			return "", err
 		}
-		total += got
-		skipped += skip
-		if wanted > 0 && total >= wanted || perName == 0 || exhaustedCount.Load() == int64(lines) {
-			break
+		if made == 0 {
+			break // nothing new left
 		}
-		perName = nextPerName(perName)
 	}
+	total, skipped := r.total, r.given
 	elapsed := time.Since(start)
 
 	if total == 0 {
@@ -205,32 +231,98 @@ func editFile(models []*markov.Model, path string, opts edit.Options, wanted int
 	return editSummary(saved, total, wanted, skipped, opts, elapsed), nil
 }
 
-// nextPerName is how many edits per username the next round asks for.
-func nextPerName(n int) int {
-	if n >= maxPerName {
-		return 0 // every edit
-	}
-	return min(4*n, maxPerName)
+// deeperSamples are how many endings each model may write per username in
+// the rounds after maxPerName, each round only for the usernames that gave
+// new edits in the one before, so they cost little once most are done.
+var deeperSamples = []int{200, 1000, 5000}
+
+// rounds runs editRound again and again toward what was asked for.
+type rounds struct {
+	e        *edit.Editor
+	in, out  *os.File
+	h        *history.History
+	kind     history.Kind
+	seen     *edit.Set
+	seed     uint64
+	wanted   int64
+	bar      io.Writer
+	n        int     // rounds run
+	total    int64   // usernames saved
+	given    int64   // edits the history left out
+	skipRate float64 // share of the last round's edits the history left out
 }
 
-func perNameLabel(n int) string {
-	if n == 0 {
-		return "every edit the knowledge allows"
+func (r *rounds) done() bool { return r.wanted > 0 && r.total >= r.wanted }
+
+// aim is how many edits to make in the next round: what is still needed,
+// and with a history, enough more that after it leaves out as many as
+// last time, there are still enough. That saves rounds, each of which
+// reads the whole history.
+func (r *rounds) aim() int64 {
+	need := r.wanted - r.total
+	if r.wanted == 0 {
+		return 0
 	}
-	return formatCount(n) + " edits"
+	if r.h == nil {
+		return need
+	}
+	f := min(1.05/(1-min(r.skipRate, 0.75)), 4)
+	return int64(math.Ceil(float64(need) * f))
 }
 
-// editRound edits the usernames in in once, as opts says, appending to out
-// the edits not given before (in h, if not nil) and returning how many, and
-// how many h left out. done of wanted have been made before this round.
+// run edits with e in one round, saying first (after the first round) what
+// is left and say, how it goes on. It returns how many new edits the round
+// made, before the history left any out.
+func (r *rounds) run(e *edit.Editor, say string, skip func(int) bool, edited func(i, edits int), fresh func(i, n int), batch int) (int64, error) {
+	if r.n > 0 && r.bar != nil {
+		if r.wanted > 0 {
+			fmt.Fprintf(r.bar, "%s of %s made so far. %s more to make, so %s.\n",
+				formatCount(int(r.total)), formatCount(int(r.wanted)), formatCount(int(r.wanted-r.total)), say)
+		} else {
+			fmt.Fprintf(r.bar, "%s made so far; %s.\n", formatCount(int(r.total)), say)
+		}
+	}
+	need := max(r.wanted-r.total, 0)
+	res, err := editRound(e, r.in, r.out, r.h, r.kind, edit.RunOptions{
+		Seen:   r.seen,
+		Seed:   r.seed + uint64(r.n),
+		Limit:  r.aim(),
+		Skip:   skip,
+		Edited: edited,
+		New:    fresh,
+		Batch:  batch,
+	}, need, r.total, r.wanted, r.bar)
+	r.n++
+	if err != nil {
+		return 0, err
+	}
+	r.total += res.kept
+	r.given += res.given
+	if res.made > 0 {
+		r.skipRate = float64(res.given) / float64(res.made)
+	}
+	return res.made, nil
+}
+
+// roundResult is what one round of editing did.
+type roundResult struct {
+	made  int64 // new edits made
+	given int64 // of those, given before
+	kept  int64 // saved
+}
+
+// editRound edits the usernames in in once, as opts says, and appends to
+// out up to need (0 for no limit) of the edits not given before (in h, if
+// not nil). done of wanted have been saved before this round.
 func editRound(e *edit.Editor, in *os.File, out *os.File, h *history.History, kind history.Kind,
-	opts edit.RunOptions, done, wanted int64, bar io.Writer) (int64, int64, error) {
+	opts edit.RunOptions, need, done, wanted int64, bar io.Writer) (roundResult, error) {
+	var res roundResult
 	if _, err := in.Seek(0, io.SeekStart); err != nil {
-		return 0, 0, err
+		return res, err
 	}
-	// Without a history every edit written is kept, so the bar counts toward
+	// Without a history every edit made is saved, so the bar counts toward
 	// what was asked. With one, it counts the edits made this round, before
-	// the history leaves some out, and then says how many were kept.
+	// the history leaves some out, and then a line says how many were new.
 	var p *progress
 	if h != nil {
 		p = startCount(bar, "Editing", 0, opts.Limit)
@@ -252,49 +344,56 @@ func editRound(e *edit.Editor, in *os.File, out *os.File, h *history.History, ki
 		// Write to a file of its own, to be checked against the history.
 		var err error
 		if tmp, err = os.CreateTemp(filepath.Dir(out.Name()), ".edited-round-*.tmp"); err != nil {
-			return 0, 0, err
+			return res, err
 		}
 		defer os.Remove(tmp.Name())
 		defer tmp.Close()
 		dest = tmp
 		opts.Key = keys.add
 	}
-	written, err := e.Run(bufio.NewReaderSize(in, 1<<20), dest, opts)
-	p.end(err == nil && opts.Limit > 0 && written >= opts.Limit)
-	if err != nil || h == nil {
-		return written, 0, err
+	made, err := e.Run(bufio.NewReaderSize(in, 1<<20), dest, opts)
+	p.end(err == nil && opts.Limit > 0 && made >= opts.Limit)
+	res.made = made
+	if err != nil {
+		return res, err
+	}
+	if h == nil {
+		res.kept = made
+		return res, nil
 	}
 
 	// Leave out the edits given before, keeping the rest in order.
 	total, err := h.Bytes(kind)
 	if err != nil {
-		return 0, 0, err
+		return res, err
 	}
 	c := startProgress(bar, "History", total)
 	found, err := h.Find(kind, keys.sorted(), func(read int64) { c.done.Store(read) })
 	c.end(err == nil)
 	if err != nil {
-		return 0, 0, fmt.Errorf("reading history: %w", err)
+		return res, fmt.Errorf("reading history: %w", err)
 	}
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
-		return 0, 0, err
+		return res, err
 	}
 	w := bufio.NewWriterSize(out, 1<<20)
-	var kept int64
 	err = markov.ScanNames(bufio.NewReaderSize(tmp, 1<<20), func(name string) {
-		if _, given := slices.BinarySearch(found, history.Key(history.Hash(kind, name))); !given {
+		switch _, given := slices.BinarySearch(found, history.Key(history.Hash(kind, name))); {
+		case given:
+			res.given++
+		case need == 0 || res.kept < need:
 			w.WriteString(name)
 			w.WriteByte('\n')
-			kept++
+			res.kept++
 		}
 	})
 	if err == nil {
 		err = w.Flush()
 	}
 	if bar != nil && err == nil {
-		fmt.Fprintf(bar, "  %s new, %s given before\n", formatCount(int(kept)), formatCount(int(written-kept)))
+		fmt.Fprintf(bar, "  %s new, %s given before\n", formatCount(int(made-res.given)), formatCount(int(res.given)))
 	}
-	return kept, written - kept, err
+	return res, err
 }
 
 // keyBuckets collects history keys, split by their top byte so they can be
@@ -365,10 +464,10 @@ func editSummary(path string, count, wanted, skipped int64, opts edit.Options, e
 	case count == 0:
 		return fmt.Sprintf("No edits of %s found; widen the lengths or train on more usernames like these.", lengths)
 	case wanted == 0:
-		return fmt.Sprintf("Saved %s edited usernames (%s), every one the knowledge can make from this list, to %s in %s%s",
+		return fmt.Sprintf("Saved %s edited usernames (%s), all one full pass of the knowledge finds in this list, to %s in %s%s",
 			formatCount(int(count)), lengths, path, formatDuration(elapsed), skippedNote(int(skipped)))
 	case count < wanted:
-		return fmt.Sprintf("Made %s of the %s asked for: that is every new edit (%s) the knowledge can make from this list. Saved them to %s in %s%s. For more, use a longer list, wider lengths or both knowledges.",
+		return fmt.Sprintf("Made %s of the %s asked for: that is all the new edits (%s) the knowledge could find in this list. Saved them to %s in %s%s. For more, use a longer list, wider lengths or both knowledges.",
 			formatCount(int(count)), formatCount(int(wanted)), lengths, path, formatDuration(elapsed), skippedNote(int(skipped)))
 	}
 	return fmt.Sprintf("Saved %s edited usernames (%s) to %s in %s%s", formatCount(int(count)), lengths, path, formatDuration(elapsed), skippedNote(int(skipped)))

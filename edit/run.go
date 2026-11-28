@@ -33,8 +33,17 @@ type RunOptions struct {
 	// after every batch of usernames.
 	Wrote func(written int64)
 
+	// New, if non-nil, is called with each edited username's line and how
+	// many of its edits were written: those not in Seen. Lines left out by
+	// Skip or the Limit get no call. It is called from one goroutine.
+	New func(i, written int)
+
 	// Key, if non-nil, is called with the key of every edit written.
 	Key func(key uint64)
+
+	// Batch is how many usernames a worker edits at a time; 0 means
+	// batchSize. Fewer keep memory low when each makes thousands of edits.
+	Batch int
 }
 
 // Run edits every username in in (see markov.ScanNames) and writes the
@@ -46,6 +55,7 @@ func (e *Editor) Run(in io.Reader, out io.Writer, opts RunOptions) (int64, error
 		seq    uint64
 		lines  []int    // each name's line
 		names  []string // the names to edit
+		counts []int    // how many edits each name made
 		edits  []string
 		hashes []uint64 // each edit's key, worked out on the worker's core
 		done   chan struct{}
@@ -57,6 +67,10 @@ func (e *Editor) Run(in io.Reader, out io.Writer, opts RunOptions) (int64, error
 	if opts.Seen == nil {
 		opts.Seen = NewSet()
 	}
+	batch := opts.Batch
+	if batch <= 0 {
+		batch = batchSize
+	}
 	var stop atomic.Bool // the limit is reached: edit nothing more
 	workers := runtime.GOMAXPROCS(0)
 	work := make(chan *job, workers)
@@ -67,11 +81,13 @@ func (e *Editor) Run(in io.Reader, out io.Writer, opts RunOptions) (int64, error
 			for j := range work {
 				if !stop.Load() {
 					rng := rand.New(rand.NewPCG(opts.Seed, j.seq))
+					j.counts = make([]int, len(j.names))
 					for k, name := range j.names {
 						before := len(j.edits)
 						j.edits = e.Edit(rng, name, j.edits)
+						j.counts[k] = len(j.edits) - before
 						if opts.Edited != nil {
-							opts.Edited(j.lines[k], len(j.edits)-before)
+							opts.Edited(j.lines[k], j.counts[k])
 						}
 					}
 					j.hashes = make([]uint64, len(j.edits))
@@ -107,7 +123,7 @@ func (e *Editor) Run(in io.Reader, out io.Writer, opts RunOptions) (int64, error
 			}
 			j.names = append(j.names, name)
 			j.lines = append(j.lines, line)
-			if len(j.names) == batchSize {
+			if len(j.names) == batch {
 				send()
 			}
 		})
@@ -121,20 +137,29 @@ func (e *Editor) Run(in io.Reader, out io.Writer, opts RunOptions) (int64, error
 	var writeErr error
 	for j := range ordered {
 		<-j.done
-		for i, ed := range j.edits {
-			if writeErr != nil || opts.Limit > 0 && written >= opts.Limit {
-				break
-			}
-			h := j.hashes[i]
-			if !opts.Seen.Add(h) {
-				continue
-			}
-			w.WriteString(ed)
-			if writeErr = w.WriteByte('\n'); writeErr == nil {
-				written++
-				if opts.Key != nil {
-					opts.Key(h)
+		i := 0 // the edit
+	names:
+		for k, count := range j.counts {
+			fresh := 0
+			for end := i + count; i < end; i++ {
+				if writeErr != nil || opts.Limit > 0 && written >= opts.Limit {
+					break names
 				}
+				h := j.hashes[i]
+				if !opts.Seen.Add(h) {
+					continue
+				}
+				w.WriteString(j.edits[i])
+				if writeErr = w.WriteByte('\n'); writeErr == nil {
+					written++
+					fresh++
+					if opts.Key != nil {
+						opts.Key(h)
+					}
+				}
+			}
+			if opts.New != nil {
+				opts.New(j.lines[k], fresh)
 			}
 		}
 		if opts.Limit > 0 && written >= opts.Limit {
@@ -159,7 +184,7 @@ func (e *Editor) Run(in io.Reader, out io.Writer, opts RunOptions) (int64, error
 // taken for one only if they share those bits and sit side by side in a
 // table: about once in a billion lookups, which costs one edit. A full
 // table is kept as it is, since it can't be rehashed without the bits it
-// dropped, and a table twice its size takes new keys. It is not safe for
+// dropped, and a new table, as big as all before it, takes new keys. It is not safe for
 // concurrent use.
 type Set struct {
 	full []*setTable // tables filled up, smallest first
@@ -195,14 +220,16 @@ func (s *Set) Len() int { return s.n }
 func (s *Set) Add(k uint64) bool {
 	k = mix64(k)
 	f := uint32(k) | 1 // the bits a slot keeps; never 0, which marks empty
+	if 8*(s.cur.n+1) > 7*len(s.cur.slots) {
+		// Set the full table aside first, so k is looked for in it too. The
+		// new one holds as many keys as all before it, so there stay few.
+		s.full = append(s.full, s.cur)
+		s.cur = newSetTable(s.n)
+	}
 	for _, t := range s.full {
 		if t.has(k, f) {
 			return false
 		}
-	}
-	if 8*(s.cur.n+1) > 7*len(s.cur.slots) {
-		s.full = append(s.full, s.cur)
-		s.cur = newSetTable(2 * s.cur.n)
 	}
 	if !s.cur.add(k, f) {
 		return false

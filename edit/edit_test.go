@@ -486,17 +486,26 @@ func TestRunLimitSkipAndEdited(t *testing.T) {
 }
 
 func TestSet(t *testing.T) {
-	s := NewSet()
-	ref := map[uint64]bool{}
-	rng := rand.New(rand.NewPCG(1, 2))
-	for range 200_000 {
-		k := rng.Uint64N(150_000) // repeats, and 0
-		if got, want := s.Add(k), !ref[k]; got != want {
-			t.Fatalf("Add(%d) = %v, want %v", k, got, want)
+	// Every key is added again right after, so a repeat of the key that
+	// fills a table is caught too, and many tables fill up.
+	for _, size := range []int{0, 1000, 300_000} {
+		s := NewSetSize(size)
+		ref := map[uint64]bool{}
+		rng := rand.New(rand.NewPCG(1, 2))
+		for range 400_000 {
+			k := rng.Uint64N(300_000) // repeats, and 0
+			for range 2 {
+				if got, want := s.Add(k), !ref[k]; got != want {
+					t.Fatalf("size %d: Add(%d) = %v, want %v", size, k, got, want)
+				}
+				ref[k] = true
+			}
 		}
-		ref[k] = true
-	}
-	if s.Len() != len(ref) {
-		t.Errorf("Len = %d, want %d", s.Len(), len(ref))
+		if s.Len() != len(ref) {
+			t.Errorf("size %d: Len = %d, want %d", size, s.Len(), len(ref))
+		}
+		if n := len(s.full) + 1; n > 12 {
+			t.Errorf("size %d: %d tables, want few", size, n)
+		}
 	}
 }

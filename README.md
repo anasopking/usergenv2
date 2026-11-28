@@ -70,8 +70,15 @@ too plain to keep); `xXShadowXx` became `shadow`, too short for 8-14.
 Edit makes exactly as many usernames as you ask for, using every username
 in the list. Each gets an equal share: for 100M from a list of 1M, 100
 each. Some can't make their share (a name the knowledge knows little
-about), so the others make up for them, in rounds asking each for four
-times as many, then for every edit the knowledge allows:
+about), so the others make up for them, in rounds:
+
+1. Each username that has more is asked for four times as many, up to
+   1,000, with the knowledge that knows it best.
+2. Then every username gets every edit **both** knowledges can make of
+   it: every learned word and number swapped into every part, and 200
+   endings written by each model.
+3. Then the model may write 1,000, then 5,000 endings, for just the
+   usernames still giving new ones.
 
 ```
 Editing  [█████████████████████░░░░░░░░░]  73%  14,633,610 of 20,000,000
@@ -82,19 +89,25 @@ Saved 20,000,000 edited usernames (3-24 characters) to edited_20000000.txt in 10
 
 The bar counts usernames actually made. With the [history](#history)
 holding usernames, each round's bar counts its edits, the history check
-gets a bar of its own, and a line says how many were new.
+gets a bar of its own, and a line says how many were new. Each round
+makes enough extra for what the history left out of the last one, so
+most runs need one or two history checks.
 
-If the knowledge can't make that many from the list, Edit makes all it can
-and says so:
+If the knowledge can't make that many from the list, Edit makes all it
+finds and says so:
 
 ```
-Made 19,993,706 of the 20,000,000 asked for: that is every new edit (3-24 characters) the knowledge can make from this list. ...
+Made 19,993,706 of the 20,000,000 asked for: that is all the new edits (3-24 characters) the knowledge could find in this list. ...
 ```
 
-`max` makes every edit the knowledge allows: every learned word or number
-swapped into every part of each name, plus whatever the model can write.
+`max` makes one full pass of step 2 for every username: quick, and
+usually hundreds per username. Step 3 keeps finding more, ever more
+slowly, so only a number asked for, which tells it when to stop, goes
+that deep: from a list of 100,000, `max` made 80M in about a minute, and
+asking for 150M made 150M in under 4 minutes.
 
-Making 100M takes about 1.2 GB of memory, to keep every username distinct.
+Making 100M takes about 1.2 GB of memory, to keep every username distinct;
+more if it has to go deep for few usernames.
 
 ## Claude knowledge
 
