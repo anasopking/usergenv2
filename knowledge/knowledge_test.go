@@ -154,7 +154,7 @@ func TestUnique(t *testing.T) {
 		"itsmike": false, "its.mike": false, "noahplayz": false, "xXShadowXx": false,
 		"maria.io": false, "lil_zara": false, "lilzara": false, "x.luna.x": false,
 		"mike.and.jess": false, "noah_gamer": false, "emmagirl": false, "johnkevin": false,
-		"maya.thorne": true, "brandyholt": true, "theodore": true, "lilian4410": true,
+		"maya.thorne": true, "brandyholt": true, "theodore1987": true, "lilian4410": true,
 		"itsuki.mori": true, "tariq_0912": true, "NovaTV": false, "pizzamantv": false,
 		"tacoman2004": false, "super1749": false, "epic.panda": false, "coleman4471": true, "tobias.king": true,
 	} {

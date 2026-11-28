@@ -33,9 +33,16 @@ import (
 
 const (
 	// vocabWords and vocabNumbers cap how many of the most common learned
-	// words and numbers are swapped in.
-	vocabWords   = 3000
+	// words and numbers are swapped in: in effect every word, and the
+	// numbers people use most.
+	vocabWords   = 1 << 20
 	vocabNumbers = 100
+	// exhaustiveWords is how many of the most common words of a kind every
+	// one is swapped in when Max is 0. The rest, often tens of thousands,
+	// are swapped in at random only in deeper rounds (Deeper), as many times
+	// as their extra endings, so max stays hundreds of edits per username
+	// rather than thousands, and a number asked for past it reaches them.
+	exhaustiveWords = 3000
 	// maxGrowth caps how many characters longer than the original an edit
 	// written by the model may be, so it can't chain fragments of learned
 	// names into run-ons like "ShadowWolfPackOverflow".
@@ -537,9 +544,17 @@ func (e *Editor) Edit(rng *rand.Rand, name string, dst []string) []string {
 	if e.opts.Max == 0 {
 		for _, src := range sources {
 			for _, i := range swappable {
-				for _, v := range vocabFor(src, i) {
+				vocab := vocabFor(src, i)
+				for _, v := range vocab[:min(len(vocab), exhaustiveWords)] {
 					if !strings.EqualFold(v, segs[i].Text) {
 						add(join(segs, i, v, styles[i]))
+					}
+				}
+				if rest := vocab[min(len(vocab), exhaustiveWords):]; len(rest) > 0 {
+					for range samples - allSamples {
+						if v := rest[rng.IntN(len(rest))]; !strings.EqualFold(v, segs[i].Text) {
+							add(join(segs, i, v, styles[i]))
+						}
 					}
 				}
 			}

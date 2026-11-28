@@ -131,17 +131,21 @@ Prefixes and suffixes (`its`, `lil`, `mr`, `xX…Xx`, `playz`, `boi`, `mom`,
 `.io`) were under 5% of the sample and are left out, and so are brand and
 game names and crude words.
 
-The names come from about 1,250 first names and nicknames (more often ones
-common in English- and Spanish-speaking countries), 150 common and 1,380
-less common last names from many countries. The knowledge is learned from
-200,000 usernames built this way, in under a second when first needed.
+The names come from about 2,850 first names and nicknames (more often ones
+common in English- and Spanish-speaking countries) and 150 common and
+4,430 less common last names, from Europe, the Americas, Africa, the
+Middle East and South and East Asia. The knowledge is learned from 500,000
+usernames built this way, in about a second when first needed, and Edit
+swaps in every one of the 21,000 words it learns: the 3,000 most common
+of each kind in every `max` pass, and the rest at random in the deeper
+rounds a number asked for may need.
 
 ```
 > 3
 Own knowledge
   Nothing learned yet. Choose 1 - Training to teach it.
 Claude knowledge (built in)
-  Email-style  198,419 usernames, 8,714 words; most common: hudson, russell, kennedy, grant, james, thomas
+  Email-style  494,238 usernames, 21,397 words; most common: scott, grant, hudson, carter, ross, thomas
 ```
 
 ## Unique email style

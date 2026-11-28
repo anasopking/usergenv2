@@ -2,7 +2,7 @@
 // usernames are made: the kind people end up with once the plain ones
 // (john.smith, johnkevin) are long taken. Rather than a list of anyone's
 // actual accounts, it generates usernames from the patterns such names
-// follow, using about 1,250 first names and 1,500 last names from many
+// follow, using about 2,850 first names and 4,600 last names from many
 // countries:
 //
 //   - nicknames and blends of names, often with a number: brandyholt,
@@ -331,7 +331,7 @@ func Write(w io.Writer, n int, seed uint64) error {
 const (
 	// Names is how many usernames Model learns: enough to cover the name
 	// lists many times over.
-	Names = 200_000
+	Names = 500_000
 	// Seed fixes the usernames Model learns, so its model never changes.
 	Seed  = 1
 	order = 3
