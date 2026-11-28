@@ -12,13 +12,12 @@ import (
 	"github.com/anaassss/Project/markov"
 )
 
-// History: every username Edit and Generate save is remembered, and never
-// given again, in this run or any later one.
+// History: every username Edit saves is remembered, and never given again,
+// in this run or any later one.
 
 const defaultHistory = "usergen.history"
 
-// historyConfig says whether and how Edit and Generate skip usernames given
-// before.
+// historyConfig says whether and how Edit skips usernames given before.
 type historyConfig struct {
 	Path       string // where the history is kept; "" turns it off
 	SameDigits bool   // john.smith92 and john.smith93 count as the same name
@@ -197,7 +196,7 @@ func formatBytes(n int64) string {
 	return fmt.Sprintf("%.1f KB", float64(n)/1e3)
 }
 
-// historyFlags adds the history flags of edit and generate to flags.
+// historyFlags adds edit's history flags to flags.
 func historyFlags(flags *flag.FlagSet) func() historyConfig {
 	path := flags.String("history", defaultHistory, "history of usernames given before, never given again")
 	off := flags.Bool("no-history", false, "don't skip or remember usernames given before")
@@ -251,52 +250,6 @@ func historyCommand(args []string) error {
 		return fmt.Errorf("unknown history command %q", args[0])
 	}
 	return nil
-}
-
-// generateNew generates up to count usernames, as generateFrom does, that
-// were not given before. Names the history skips are made up for with more,
-// a few rounds at most.
-func generateNew(models []*markov.Model, count int, opts markov.GenerateOptions, unique bool, seed uint64,
-	hist historyConfig, bar io.Writer, progress func(int)) ([]string, int, error) {
-	key := hist.key()
-	chosen := map[uint64]bool{}
-	var names []string
-	skipped := 0
-	rounds := 1
-	if hist.Path != "" {
-		rounds = 3
-	}
-	for round := range rounds {
-		if len(names) >= count {
-			break
-		}
-		base := len(names)
-		var prog func(int)
-		if progress != nil {
-			prog = func(found int) { progress(base + found) }
-		}
-		got, err := generateFrom(models, count-len(names), opts, unique, seed+uint64(round), prog)
-		if err != nil {
-			return nil, 0, err
-		}
-		fresh := got[:0:0]
-		for _, name := range got {
-			if k := key(name); !chosen[k] {
-				chosen[k] = true
-				fresh = append(fresh, name)
-			}
-		}
-		fresh, n, err := hist.filterNew(fresh, bar)
-		if err != nil {
-			return nil, 0, err
-		}
-		skipped += n
-		names = append(names, fresh...)
-		if len(got) == 0 || n == 0 {
-			break // more rounds wouldn't find more
-		}
-	}
-	return names, skipped, nil
 }
 
 // skippedNote says how many usernames the history left out, or "".

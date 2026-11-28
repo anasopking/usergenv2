@@ -277,24 +277,64 @@ func (h *History) Stats() (Stats, error) {
 // fingerprint was given before. progress, if non-nil, is called with the
 // bytes of history read so far.
 func (h *History) Seen(kind Kind, hashes []uint64, progress func(read int64)) ([]bool, error) {
-	keys := make([]uint64, len(hashes))
+	// Sort the keys, remembering where each came from, so the answers can be
+	// put back in the caller's order without searching.
+	pairs := make([]keyIndex, len(hashes))
 	for i, x := range hashes {
-		keys[i] = key(x)
+		pairs[i] = keyIndex{key(x), uint32(i)}
 	}
-	sorted := slices.Clone(keys)
-	slices.Sort(sorted)
-	sorted = slices.Compact(sorted)
+	pairs = radixSort(pairs, make([]keyIndex, len(pairs)))
+	unique := make([]uint64, 0, len(pairs))
+	for i, p := range pairs {
+		if i == 0 || p.key != pairs[i-1].key {
+			unique = append(unique, p.key)
+		}
+	}
 
-	found, err := h.contains(kind, sorted, progress)
+	found, err := h.contains(kind, unique, progress)
 	if err != nil {
 		return nil, err
 	}
 	seen := make([]bool, len(hashes))
-	for i, k := range keys {
-		j, _ := slices.BinarySearch(sorted, k)
-		seen[i] = found[j]
+	u := -1
+	for i, p := range pairs {
+		if i == 0 || p.key != pairs[i-1].key {
+			u++
+		}
+		seen[p.i] = found[u]
 	}
 	return seen, nil
+}
+
+// keyIndex is a key and where it was in the caller's list.
+type keyIndex struct {
+	key uint64
+	i   uint32
+}
+
+// radixSort sorts a by key, which is under 2^keyBits, using tmp (as long as
+// a) for scratch, and returns the sorted slice: a or tmp. It takes three
+// passes of 16 bits, far faster than comparing for millions of keys.
+func radixSort(a, tmp []keyIndex) []keyIndex {
+	var counts [1 << 16]int
+	for shift := uint(0); shift < keyBits; shift += 16 {
+		clear(counts[:])
+		for _, p := range a {
+			counts[p.key>>shift&0xffff]++
+		}
+		sum := 0
+		for i, c := range counts {
+			counts[i] = sum
+			sum += c
+		}
+		for _, p := range a {
+			d := p.key >> shift & 0xffff
+			tmp[counts[d]] = p
+			counts[d]++
+		}
+		a, tmp = tmp, a
+	}
+	return a
 }
 
 // Add remembers names, under every kind of fingerprint.

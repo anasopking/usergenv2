@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/anaassss/Project/knowledge"
-	"github.com/anaassss/Project/markov"
 )
 
 // repoRoot is the package directory, captured before tests change directory.
@@ -180,7 +179,7 @@ func TestMenuSurvivesErrorsAndEOF(t *testing.T) {
 	t.Chdir(t.TempDir())
 	// A missing file is reported and the menu continues; input then ends.
 	got := runMenu(t, "1", "missing.txt", "9")
-	mustContain(t, got, "Error: stat missing.txt", "Choose 1-7, or 0 to exit.")
+	mustContain(t, got, "Error: stat missing.txt", "Choose 1-6, or 0 to exit.")
 }
 
 func TestMenuInfoAndClear(t *testing.T) {
@@ -188,10 +187,10 @@ func TestMenuInfoAndClear(t *testing.T) {
 	writeFile(t, legacyModel, `{"version":1,"order":3,"names":["OldName"]}`)
 	got := runMenu(t,
 		"1", "names.txt", // train (loads the old model, saves the new one)
-		"4",       // info
-		"6", "no", // clear, refused
-		"6", "YES", // clear, confirmed
-		"4", // info: own knowledge gone, Claude's remains
+		"3",       // info
+		"5", "no", // clear, refused
+		"5", "YES", // clear, confirmed
+		"3", // info: own knowledge gone, Claude's remains
 		"0",
 	)
 	mustContain(t, got,
@@ -243,37 +242,36 @@ func TestMenuSettingsApply(t *testing.T) {
 	trainedDir(t)
 	writeFile(t, "mine.txt", "ShadowFox\nDarkWolf_7\nStormHawk99\n")
 	got := runMenu(t,
-		"5",             // settings
+		"4",             // settings
 		"4", "abc", "3", // edits per username: invalid, then 3
-		"9", "2", // generate longest length 2: out of range
-		"8", "20", // generate shortest 20 > longest 16: refused
-		"7", "7", // generate 7 usernames
-		"12",       // knowledge: both → own
-		"15", "42", // seed
-		"16", "other.model", // own knowledge file
+		"6", "2", // longest length 2: out of range
+		"6", "16", // longest length 16
+		"5", "20", // shortest 20 > longest 16: refused
+		"7",        // knowledge: both → own
+		"10", "42", // seed
+		"11", "other.model", // own knowledge file
 		"0",
 		"1", "names.txt", // train into other.model
 		"2", "", "", "", "", "mine.txt", // edit with the saved choices
-		"3", "", // generate with the saved knowledge
 		"0",
 	)
 	mustContain(t, got,
 		"Enter a number from 1 to 1000, or max.",
-		"Not changed: generate lengths must be 3-24.",
-		"Not changed: generate shortest length 20 is above longest length 16.",
-		"   12  Knowledge (own, claude or both)                own",
-		"   13  Unique email style (no plain or decorated)     on",
-		"   16  File                                           other.model",
-		"Saved 7 new usernames to generated_7.txt",
+		"Not changed: edit lengths must be 3-24.",
+		"Not changed: edit shortest length 20 is above longest length 16.",
+		"    7  Knowledge (own, claude or both)                own",
+		"    8  Unique email style (no plain or decorated)     on",
+		"   11  File                                           other.model",
+		"   12  Skip usernames given before                    on",
 	)
+	if strings.Contains(got, "Generate") {
+		t.Errorf("menu still mentions Generate:\n%s", got)
+	}
 	if _, err := os.Stat("other.model"); err != nil {
 		t.Errorf("training ignored the file setting: %v", err)
 	}
 	if n := len(editedFile(t)); n == 0 || n > 9 {
 		t.Errorf("%d edits for 3 names at 3 per name, want 1-9", n)
-	}
-	if n := len(readLines(t, "generated_7.txt")); n != 7 {
-		t.Errorf("generated_7.txt has %d names, want 7", n)
 	}
 
 	c, err := loadSettings(settingsFile)
@@ -281,20 +279,20 @@ func TestMenuSettingsApply(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := defaultSettings()
-	want.EditsPerName, want.GenCount, want.Seed, want.ModelFile, want.Knowledge = 3, 7, 42, "other.model", ownKnowledge
+	want.EditsPerName, want.EditMaxLen, want.Seed, want.ModelFile, want.Knowledge = 3, 16, 42, "other.model", ownKnowledge
 	if c != want {
 		t.Errorf("saved settings = %+v, want %+v", c, want)
 	}
-	mustContain(t, runMenu(t, "4", "0"), "Model file   other.model")
+	mustContain(t, runMenu(t, "3", "0"), "Model file   other.model")
 }
 
 func TestMenuDryRunAndRejected(t *testing.T) {
 	trainedDir(t)
 	writeFile(t, "messy.txt", "ShadowFox\nasdfghjkl\nuser_123\njohn@mail.com\n")
 	got := runMenu(t,
-		"5", "2", "3", "0", // turn on save rejected and dry run
+		"4", "2", "3", "0", // turn on save rejected and dry run
 		"1", "messy.txt",
-		"4", // info: nothing learned
+		"3", // info: nothing learned
 		"0",
 	)
 	mustContain(t, got,
@@ -330,39 +328,6 @@ func TestEditCommand(t *testing.T) {
 	}
 	if n := len(editedFile(t)); n == 0 || n > 8 {
 		t.Errorf("got %d edits for 2 names at 4 per name", n)
-	}
-}
-
-func TestGenerateFrom(t *testing.T) {
-	own, _ := markov.New(3)
-	f, err := os.Open("testdata/usernames.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	if _, err := own.LearnFrom(f, nil); err != nil {
-		t.Fatal(err)
-	}
-	models := []*markov.Model{own, knowledge.Model()}
-	opts := markov.GenerateOptions{MinLen: 4, MaxLen: 16, Temperature: 1}
-	for _, unique := range []bool{false, true} {
-		names, err := generateFrom(models, 21, opts, unique, 5, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(names) != 21 {
-			t.Errorf("unique=%v: got %d names, want 21", unique, len(names))
-		}
-		seen := map[string]bool{}
-		for _, n := range names {
-			if seen[strings.ToLower(n)] || slices.ContainsFunc(models, func(m *markov.Model) bool { return m.Knows(n) }) {
-				t.Errorf("%q is a duplicate or a learned name", n)
-			}
-			seen[strings.ToLower(n)] = true
-			if unique && (n != strings.ToLower(n) || !knowledge.Unique(n)) {
-				t.Errorf("unique name %q isn't lowercase and knowledge.Unique", n)
-			}
-		}
 	}
 }
 
@@ -449,7 +414,7 @@ func TestLoadSettings(t *testing.T) {
 	}
 	for name, body := range map[string]string{
 		"garbage.json":   "not json",
-		"invalid.json":   `{"generate_min_length": 20, "generate_max_length": 5}`,
+		"invalid.json":   `{"edit_min_length": 20, "edit_max_length": 5}`,
 		"knowledge.json": `{"knowledge": "everything"}`,
 	} {
 		writeFile(t, name, body)
@@ -459,21 +424,4 @@ func TestLoadSettings(t *testing.T) {
 	}
 	writeFile(t, settingsFile, "not json")
 	mustContain(t, runMenu(t, "0"), "using default settings")
-}
-
-// With both knowledges, a later one makes up for an earlier one that runs
-// short, rather than each stopping at its half.
-func TestGenerateFromFillsShortfall(t *testing.T) {
-	own, _ := markov.New(3)
-	for _, n := range []string{"ShadowWolf", "DarkWolf", "NightWolf", "IronWolf", "ShadowFox"} {
-		own.Learn(n)
-	}
-	got, err := generateFrom([]*markov.Model{own, knowledge.Model()}, 40,
-		markov.GenerateOptions{MinLen: 4, MaxLen: 16, Temperature: 1}, true, 7, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 40 {
-		t.Errorf("got %d usernames, want 40", len(got))
-	}
 }

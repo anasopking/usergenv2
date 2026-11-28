@@ -1,7 +1,6 @@
 # usergen
 
-Edits usernames you give it into new ones, and makes new ones from scratch,
-using two kinds of knowledge:
+Edits usernames you give it into new ones, using two kinds of knowledge:
 
 - **Own knowledge**, which you teach it by training on your own lists of
   usernames.
@@ -24,11 +23,10 @@ go build -o usergen .
 ```
   1 - Training (your own knowledge)
   2 - Edit
-  3 - Generate
-  4 - Knowledge info
-  5 - Settings
-  6 - Clear own knowledge
-  7 - History (usernames never given twice)
+  3 - Knowledge info
+  4 - Settings
+  5 - Clear own knowledge
+  6 - History (usernames never given twice)
   0 - Exit
 > 2
 Shortest length (3-24) [3]: 8
@@ -59,13 +57,11 @@ too plain to keep); `xXShadowXx` became `shadow`, too short for 8-14.
    number or `max`. Then it asks for the file, edits every username in it,
    and saves the edits to `edited_<count>.txt`. Pressing Enter keeps the
    answer in brackets, which is always your last one.
-3. **Generate** asks which knowledge, then makes brand-new usernames and
-   saves them to `generated_<count>.txt`, showing the first few.
-4. **Knowledge info** shows what both knowledges contain.
-5. **Settings** changes how the other options work (below).
-6. **Clear own knowledge** deletes your own knowledge after you type `yes`.
+3. **Knowledge info** shows what both knowledges contain.
+4. **Settings** changes how the other options work (below).
+5. **Clear own knowledge** deletes your own knowledge after you type `yes`.
    Claude's built-in knowledge stays.
-7. **History** shows how many usernames have been given out, adds a list
+6. **History** shows how many usernames have been given out, adds a list
    you already have to it, or clears it (see [History](#history)).
 
 `max` makes every edit the knowledge allows: every learned word or number
@@ -101,7 +97,7 @@ less common last names from many countries. The knowledge is learned from
 200,000 usernames built this way, in under a second when first needed.
 
 ```
-> 4
+> 3
 Own knowledge
   Nothing learned yet. Choose 1 - Training to teach it.
 Claude knowledge (built in)
@@ -111,8 +107,8 @@ Claude knowledge (built in)
 ## Unique email style
 
 Plain usernames are almost all taken, and decorated ones look like gamer
-tags. So while **Unique email style** is on (it is by default), everything
-Edit and Generate make, from either knowledge:
+tags. So while **Unique email style** is on (it is by default), every edit,
+from either knowledge:
 
 - is lowercase;
 - has no decorations (prefixes like `its`, `lil`, `mr`, `the`, `super`,
@@ -132,7 +128,7 @@ Turn it off in Settings, or with `-unique=false`, to edit any style.
 
 ## History
 
-usergen remembers every username Edit and Generate have saved, and never
+usergen remembers every username Edit has saved, and never
 gives one again: not in the same file, not when you edit another list
 later, not a year later. You don't have to do anything; it is on by default.
 
@@ -148,10 +144,10 @@ memory, so it works on an ordinary computer however big it gets:
 | Usernames remembered | List of them | History | Checking a run |
 |---:|---:|---:|---:|
 | 100 million | 2.8 GB | about 0.3 GB | under a second |
-| 7 billion | about 100 GB | about 15-20 GB | about 45 s on 4 cores |
+| 7 billion | about 100 GB | about 15-20 GB | about 15 s on 4 cores |
 
 **Already have a big file of usernames you've given out?** Choose
-7 - History, then 1, and give it the file (or run
+6 - History, then 1, and give it the file (or run
 `usergen history import FILE`). It reads any size, 100 million usernames
 in about 15 seconds, and afterwards you can delete the file.
 
@@ -170,8 +166,8 @@ holds fewer.
 
 Choose a number to change a setting; on/off settings flip straight away, and
 Knowledge cycles through own, claude and both. Settings are saved to
-`usergen.settings.json` and remembered next time; Edit's and Generate's
-answers update them too.
+`usergen.settings.json` and remembered next time; Edit's answers update
+them too.
 
 ```
 Settings (saved in usergen.settings.json)
@@ -183,34 +179,27 @@ Settings (saved in usergen.settings.json)
     4  Edits per username (1-1000, or max)            10
     5  Shortest length (3-24)                         3
     6  Longest length (3-24)                          24
-  Generate
-    7  How many usernames                             10
-    8  Shortest length (3-24)                         4
-    9  Longest length (3-24)                          16
-   10  Creativity (1 = as learned, higher = wilder)   1
-   11  Context length (0 = the model's)               0
-  Edit and Generate
-   12  Knowledge (own, claude or both)                both
-   13  Unique email style (no plain or decorated)     on
-   14  Allow usernames the knowledge learned from     off
-   15  Seed (0 = random each time)                    0
+    7  Knowledge (own, claude or both)                both
+    8  Unique email style (no plain or decorated)     on
+    9  Allow usernames the knowledge learned from     off
+   10  Seed (0 = random each time)                    0
   Own knowledge
-   16  File                                           usergen.model
+   11  File                                           usergen.model
   History
-   17  Skip usernames given before                    on
-   18  Same name with other digits counts as given    off
-   19  File                                           usergen.history
+   12  Skip usernames given before                    on
+   13  Same name with other digits counts as given    off
+   14  File                                           usergen.history
     0  Back
 ```
 
 - **Context length** is how many previous characters the model looks at.
   It is fixed when your own knowledge is created, so a change applies after
-  Clear own knowledge. For Generate, a lower value than the model's gives wilder names.
+  Clear own knowledge.
 - **Save rejected usernames** writes each garbage username skipped during
   training, with the reason, to `rejected_<count>.txt`.
 - **Dry run** shows what training would learn without saving anything. While
   it is on, the menu says so next to Training.
-- **Seed** makes Edit and Generate repeatable: the same seed, model and input
+- **Seed** makes Edit repeatable: the same seed, model and input
   always give the same output.
 
 ## Speed
@@ -220,11 +209,10 @@ Measured on a 4-core machine; more cores are faster.
 | Task | Input | Time |
 |------|-------|------|
 | Training | 2,000,000 lines | 2.0 s |
-| Edit, own knowledge | 1,000,000 usernames → 5.5M edits | 9.7 s |
-| Edit, Claude knowledge | 1,000,000 usernames → 5.2M edits | 8.3 s |
-| Edit, both | 1,000,000 usernames → 5.7M edits | 10.6 s |
-
-With Unique email style off, editing takes about 30% less time.
+| Edit, Claude knowledge | 1,000,000 email-style usernames → 7.9M edits | 5.1 s |
+| Edit, both | 1,000,000 email-style usernames → 7.9M edits | 5.5 s |
+| Checking edits against the history | 1,000,000 edits, history of 100 million | 0.3 s |
+| Adding a list to the history | 100,000,000 usernames | 15 s |
 
 Training checks and deduplicates names in file order, then counts patterns on
 every core. Editing splits the input across every core and writes results in
@@ -247,7 +235,7 @@ When the model writes characters, it only continues from patterns it has
 actually seen, and never guesses from less context. Every new word it writes
 must be made of words it learned: a known word, several run together
 (`juanbaker`), or one after an initial (`jsmith`). Fragments like `leepy`
-are rejected, which Generate follows too. Every edit must pass the garbage
+are rejected. Every edit must pass the garbage
 filter below. So a username unlike anything the model learned gets few or no
 edits rather than junk; train on usernames in the same style as the ones you
 edit.
@@ -312,7 +300,6 @@ terminal.
 ./usergen edit -knowledge claude -edits max mine.txt
 ./usergen edit -min 8 -max 12 -edits 5 -seed 42 mine.txt
 ./usergen edit -unique=false mine.txt       # any style, decorations kept
-./usergen generate -n 20 -knowledge claude  # brand-new usernames from scratch
 ./usergen stats                             # your own knowledge
 ./usergen history import given.txt          # remember usernames given before
 ./usergen history stats
@@ -325,16 +312,15 @@ terminal.
 | `-order` | train | characters of context for a **new** model (default 3) |
 | `-show-rejected` | train | print each garbage username skipped and why |
 | `-dry-run` | train | report what would be learned without saving |
-| `-knowledge` | edit, generate | `own`, `claude` or `both` (default `both`; without own knowledge, both uses Claude's) |
+| `-knowledge` | edit | `own`, `claude` or `both` (default `both`; without own knowledge, both uses Claude's) |
 | `-edits` | edit | most edits per username, or `max` (default 10) |
 | `-min`, `-max` | edit | shortest and longest edit in characters (default 3-24) |
-| `-seed` | edit, generate | fixed seed for repeatable output (0 = random) |
-| `-allow-known` | edit, generate | allow names the knowledge learned from |
-| `-unique` | edit, generate | only lowercase email-style names, without decorations or plain names (default `true`) |
-| `-n`, `-min`, `-max`, `-temp`, `-order` | generate | count, shortest and longest length, creativity, context |
-| `-history` | edit, generate, history | the history's directory (default `usergen.history`) |
-| `-no-history` | edit, generate | don't skip or remember usernames given before |
-| `-same-digits` | edit, generate | a username with other digits counts as the same |
+| `-seed` | edit | fixed seed for repeatable output (0 = random) |
+| `-allow-known` | edit | allow names the knowledge learned from |
+| `-unique` | edit | only lowercase email-style names, without decorations or plain names (default `true`) |
+| `-history` | edit, history | the history's directory (default `usergen.history`) |
+| `-no-history` | edit | don't skip or remember usernames given before |
+| `-same-digits` | edit | a username with other digits counts as the same |
 
 ## Own knowledge file
 
@@ -347,7 +333,7 @@ run never corrupts it.
 Models from earlier versions still load. A `usergen.json` model is converted,
 dropping any names the garbage filter rejects. A model saved before word
 positions were recorded works without them until it's retrained: choose
-6 - Clear own knowledge and train again to get position-aware swaps.
+5 - Clear own knowledge and train again to get position-aware swaps.
 
 ## Tests
 

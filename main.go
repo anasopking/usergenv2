@@ -3,12 +3,11 @@
 // is saved to a model file, and every training run adds to the existing model
 // instead of starting over. Both scale to millions of usernames.
 //
-// Run it without arguments for an interactive menu with its two modules,
-// Training and Edit, or use the subcommands below from scripts.
+// Run it without arguments for an interactive menu, or use the subcommands
+// below from scripts.
 package main
 
 import (
-	"bufio"
 	"errors"
 	"flag"
 	"fmt"
@@ -31,12 +30,11 @@ Usage:
   usergen                            interactive menu with every feature and its settings
   usergen train    [flags] FILE...   learn from username lists (one per line, "-" for stdin)
   usergen edit     [flags] FILE      edit each username in FILE; saves edited_<count>.txt
-  usergen generate [flags]           generate new usernames from the saved model
   usergen stats    [flags]           show what the saved model has learned
   usergen history  import|stats|clear  usernames given before, never given again
 
 Garbage usernames (emails, IDs, keyboard mashes, placeholders like [deleted],
-and so on) are never learned and never generated.
+and so on) are never learned and never made.
 
 Run "usergen <command> -h" for a command's flags.
 `
@@ -55,8 +53,6 @@ func main() {
 		err = train(args)
 	case "edit":
 		err = editCommand(args)
-	case "generate", "gen":
-		err = generate(args)
 	case "stats":
 		err = stats(args)
 	case "history":
@@ -100,59 +96,6 @@ func loadOrCreate(path string, order int) (*markov.Model, bool, error) {
 		return m, true, err
 	}
 	return m, false, err
-}
-
-func generate(args []string) error {
-	flags := flag.NewFlagSet("generate", flag.ExitOnError)
-	modelPath := flags.String("model", defaultModel, "model file to generate from")
-	n := flags.Int("n", 10, "number of usernames to generate")
-	minLen := flags.Int("min", 4, "minimum username length")
-	maxLen := flags.Int("max", 16, "maximum username length")
-	temp := flags.Float64("temp", 1.0, "creativity: below 1 is safer, above 1 is wilder")
-	order := flags.Int("order", 0, "characters of context to use, up to the model's order; lower is wilder (0 = model's order)")
-	seed := flags.Uint64("seed", 0, "random seed for repeatable output (0 = random)")
-	allowKnown := flags.Bool("allow-known", false, "allow usernames that appear in the training data")
-	know := flags.String("knowledge", bothKnowledge, "knowledge to generate from: own, claude or both")
-	unique := flags.Bool("unique", true, uniqueUsage)
-	hist := historyFlags(flags)
-	flags.Parse(args)
-
-	own, err := ownOrNil(*modelPath)
-	if err != nil {
-		return err
-	}
-	models, note, err := knowledgeFor(*know, own)
-	if err != nil {
-		return err
-	}
-	if note != "" {
-		fmt.Fprintln(os.Stderr, note)
-	}
-	names, skipped, err := generateNew(models, *n, markov.GenerateOptions{
-		MinLen:      *minLen,
-		MaxLen:      *maxLen,
-		Temperature: *temp,
-		Order:       *order,
-		AllowKnown:  *allowKnown,
-	}, *unique, orRandom(*seed), hist(), terminalOrNil(os.Stderr), nil)
-	if err != nil {
-		return err
-	}
-	w := bufio.NewWriter(os.Stdout)
-	for _, name := range names {
-		w.WriteString(name)
-		w.WriteByte('\n')
-	}
-	if err := w.Flush(); err != nil {
-		return err
-	}
-	if err := hist().remember(names); err != nil {
-		return err
-	}
-	if len(names) < *n {
-		fmt.Fprintf(os.Stderr, "usergen: only found %d new usernames%s; train on more names, lower -order, or raise -temp\n", len(names), skippedNote(skipped))
-	}
-	return nil
 }
 
 func stats(args []string) error {

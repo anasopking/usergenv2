@@ -359,7 +359,8 @@ func (e *Editor) Edit(rng *rand.Rand, name string, dst []string) []string {
 	start := len(dst)
 	// FoldHash identifies a candidate for every duplicate check; Check, the
 	// costliest test, runs last.
-	var seen hashSet
+	var seenBuf [32]uint64
+	seen := hashSet{list: seenBuf[:0]}
 	seen.add(markov.FoldHash(name))
 	add := func(cand string) {
 		if e.opts.Max > 0 && len(dst)-start >= e.opts.Max {
@@ -408,8 +409,15 @@ func (e *Editor) Edit(rng *rand.Rand, name string, dst []string) []string {
 	// name its own. The first word is the lead: it is swapped for words that
 	// usually start names, later ones for words that usually come later, so
 	// john.smith doesn't become john.priya.
-	var swappable []int
-	styles := make([]caseStyle, len(segs))
+	var swapBuf [16]int
+	swappable := swapBuf[:0]
+	var styleBuf [16]caseStyle
+	styles := styleBuf[:0]
+	if len(segs) > len(styleBuf) {
+		styles = make([]caseStyle, len(segs))
+	} else {
+		styles = styleBuf[:len(segs)]
+	}
 	lead := -1
 	parts := 0
 	for i, seg := range segs {
@@ -442,21 +450,24 @@ func (e *Editor) Edit(rng *rand.Rand, name string, dst []string) []string {
 
 	// Rewrite only from whole-segment boundaries: cutting inside a word
 	// leaves fragments the model can't finish sensibly ("BlueSk" → "BlueSker").
-	runes := []rune(name)
+	nameLen := utf8.RuneCountInString(name)
 	// The model may write past maxGrowth only as far as MinLen requires.
-	maxLen := min(max(len(runes)+maxGrowth, e.opts.MinLen), e.opts.MaxLen)
-	var cuts []int
-	kept := 0
+	maxLen := min(max(nameLen+maxGrowth, e.opts.MinLen), e.opts.MaxLen)
+	var cutBuf [16]int
+	cuts := cutBuf[:0] // byte offsets in name
+	keptRunes, keptBytes := 0, 0
 	for _, seg := range segs[:max(len(segs)-1, 0)] {
-		kept += utf8.RuneCountInString(seg.Text)
-		if kept >= max(3, (len(runes)+1)/2) {
-			cuts = append(cuts, kept)
+		keptRunes += utf8.RuneCountInString(seg.Text)
+		keptBytes += len(seg.Text)
+		if keptRunes >= max(3, (nameLen+1)/2) {
+			cuts = append(cuts, keptBytes)
 		}
 	}
 
 	// Words a model writes must be words it learned; the name's own words
 	// are kept as they are.
-	var own []string
+	var ownBuf [16]string
+	own := ownBuf[:0]
 	for _, seg := range segs {
 		if seg.Kind == markov.Word {
 			own = append(own, seg.Text)
@@ -508,7 +519,7 @@ func (e *Editor) Edit(rng *rand.Rand, name string, dst []string) []string {
 			}
 			for range allSamples {
 				if len(cuts) > 0 {
-					write(src, string(runes[:cuts[rng.IntN(len(cuts))]]))
+					write(src, name[:cuts[rng.IntN(len(cuts))]])
 				}
 				write(src, name)
 			}
@@ -536,7 +547,7 @@ func (e *Editor) Edit(rng *rand.Rand, name string, dst []string) []string {
 			}
 		case 1: // rewrite the ending
 			if len(cuts) > 0 {
-				write(src, string(runes[:cuts[rng.IntN(len(cuts))]]))
+				write(src, name[:cuts[rng.IntN(len(cuts))]])
 			}
 		case 3: // extend
 			write(src, name)
@@ -553,10 +564,15 @@ func (e *Editor) Edit(rng *rand.Rand, name string, dst []string) []string {
 // returns the number of edits written.
 func (e *Editor) Run(in io.Reader, out io.Writer, seen map[uint64]struct{}, seed uint64) (int, error) {
 	type job struct {
-		seq   uint64
-		names []string
-		edits []string
-		done  chan struct{}
+		seq    uint64
+		names  []string
+		edits  []string
+		hashes []uint64 // each edit's key, worked out on the worker's core
+		done   chan struct{}
+	}
+	key := e.opts.Key
+	if key == nil {
+		key = markov.FoldHash
 	}
 	workers := runtime.GOMAXPROCS(0)
 	work := make(chan *job, workers)
@@ -568,6 +584,10 @@ func (e *Editor) Run(in io.Reader, out io.Writer, seen map[uint64]struct{}, seed
 				rng := rand.New(rand.NewPCG(seed, j.seq))
 				for _, name := range j.names {
 					j.edits = e.Edit(rng, name, j.edits)
+				}
+				j.hashes = make([]uint64, len(j.edits))
+				for i, ed := range j.edits {
+					j.hashes[i] = key(ed)
 				}
 				close(j.done)
 			}
@@ -597,17 +617,13 @@ func (e *Editor) Run(in io.Reader, out io.Writer, seen map[uint64]struct{}, seed
 		}
 	}()
 
-	key := e.opts.Key
-	if key == nil {
-		key = markov.FoldHash
-	}
 	w := bufio.NewWriterSize(out, 1<<20)
 	written := 0
 	var writeErr error
 	for j := range ordered {
 		<-j.done
-		for _, ed := range j.edits {
-			h := key(ed)
+		for i, ed := range j.edits {
+			h := j.hashes[i]
 			if _, dup := seen[h]; dup || writeErr != nil {
 				continue
 			}

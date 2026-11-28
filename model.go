@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"math/rand/v2"
 	"os"
 	"slices"
 	"strconv"
@@ -84,7 +83,7 @@ func clearModel(path string) error {
 	return nil
 }
 
-// Knowledge choices for Edit and Generate.
+// Knowledge choices for Edit.
 const (
 	ownKnowledge    = "own"
 	claudeKnowledge = "claude"
@@ -151,48 +150,4 @@ func describeClaude(w io.Writer) {
 	words, _ := m.Vocabulary()
 	fmt.Fprintf(w, "  Email-style  %s usernames, %s words%s\n",
 		formatCount(int(m.Stats().Names)), formatCount(words), mostCommonList(topWords(m, 6)))
-}
-
-// generateFrom generates up to count distinct usernames, sharing the count
-// between models. With unique, they are lowercase and knowledge.Unique, as
-// edit.Options.Unique makes edits. progress, if non-nil, is called with the
-// total found.
-func generateFrom(models []*markov.Model, count int, opts markov.GenerateOptions, unique bool, seed uint64, progress func(int)) ([]string, error) {
-	if unique {
-		opts.Keep = knowledge.Unique
-	}
-	rng := rand.New(rand.NewPCG(seed, seed))
-	var names []string
-	seen := map[uint64]bool{}
-	for i, m := range models {
-		// Each model makes its share of what is still missing, so a later one
-		// makes up for an earlier one that ran short.
-		left := len(models) - i
-		n := (count - len(names) + left - 1) / left
-		if n <= 0 {
-			continue
-		}
-		o := opts
-		o.Order = min(o.Order, m.Order())
-		base := len(names)
-		if progress != nil {
-			o.Progress = func(found int) { progress(base + found) }
-		}
-		got, err := m.Generate(rng, n, o)
-		if err != nil {
-			return nil, err
-		}
-		for _, name := range got {
-			h := markov.FoldHash(name)
-			known := !opts.AllowKnown && slices.ContainsFunc(models, func(m *markov.Model) bool { return m.KnowsHash(h) })
-			if !seen[h] && !known {
-				seen[h] = true
-				if unique {
-					name = strings.ToLower(name)
-				}
-				names = append(names, name)
-			}
-		}
-	}
-	return names, nil
 }

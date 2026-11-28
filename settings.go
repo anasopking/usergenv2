@@ -20,25 +20,20 @@ import (
 const settingsFile = "usergen.settings.json"
 
 type settings struct {
-	ModelFile    string  `json:"model_file"`
-	Order        int     `json:"order"` // context length for a new model
-	SaveRejected bool    `json:"save_rejected"`
-	DryRun       bool    `json:"dry_run"`
-	EditsPerName int     `json:"edits_per_username"` // 0 means max
-	Knowledge    string  `json:"knowledge"`          // own, claude or both
-	EditMinLen   int     `json:"edit_min_length"`
-	EditMaxLen   int     `json:"edit_max_length"`
-	GenCount     int     `json:"generate_count"`
-	GenMinLen    int     `json:"generate_min_length"`
-	GenMaxLen    int     `json:"generate_max_length"`
-	GenTemp      float64 `json:"generate_creativity"`
-	GenOrder     int     `json:"generate_context"` // 0 means the model's order
-	AllowKnown   bool    `json:"allow_known"`
-	Unique       bool    `json:"unique_style"` // see edit.Options.Unique
-	Seed         uint64  `json:"seed"`         // 0 means random each time
-	HistoryOn    bool    `json:"history"`      // skip and remember usernames given before
-	SameDigits   bool    `json:"same_digits"`  // john.smith92 counts as given once john.smith93 is
-	HistoryFile  string  `json:"history_file"` // where the history is kept
+	ModelFile    string `json:"model_file"`
+	Order        int    `json:"order"` // context length for a new model
+	SaveRejected bool   `json:"save_rejected"`
+	DryRun       bool   `json:"dry_run"`
+	EditsPerName int    `json:"edits_per_username"` // 0 means max
+	Knowledge    string `json:"knowledge"`          // own, claude or both
+	EditMinLen   int    `json:"edit_min_length"`
+	EditMaxLen   int    `json:"edit_max_length"`
+	AllowKnown   bool   `json:"allow_known"`
+	Unique       bool   `json:"unique_style"` // see edit.Options.Unique
+	Seed         uint64 `json:"seed"`         // 0 means random each time
+	HistoryOn    bool   `json:"history"`      // skip and remember usernames given before
+	SameDigits   bool   `json:"same_digits"`  // john.smith92 counts as given once john.smith93 is
+	HistoryFile  string `json:"history_file"` // where the history is kept
 }
 
 func defaultSettings() settings {
@@ -49,10 +44,6 @@ func defaultSettings() settings {
 		Knowledge:    bothKnowledge,
 		EditMinLen:   markov.MinNameLen,
 		EditMaxLen:   markov.MaxNameLen,
-		GenCount:     10,
-		GenMinLen:    4,
-		GenMaxLen:    16,
-		GenTemp:      1,
 		Unique:       true,
 		HistoryOn:    true,
 		HistoryFile:  defaultHistory,
@@ -62,8 +53,6 @@ func defaultSettings() settings {
 // Limits for settings typed into the menu.
 const (
 	maxEditsPerName = 1000
-	maxGenCount     = 10_000_000
-	maxTemp         = 10.0
 )
 
 func (c settings) validate() error {
@@ -80,16 +69,6 @@ func (c settings) validate() error {
 		return fmt.Errorf("edit lengths must be %d-%d", markov.MinNameLen, markov.MaxNameLen)
 	case c.EditMinLen > c.EditMaxLen:
 		return fmt.Errorf("edit shortest length %d is above longest length %d", c.EditMinLen, c.EditMaxLen)
-	case c.GenCount < 1 || c.GenCount > maxGenCount:
-		return fmt.Errorf("how many usernames must be 1-%s", formatCount(maxGenCount))
-	case !nameLen(c.GenMinLen) || !nameLen(c.GenMaxLen):
-		return fmt.Errorf("generate lengths must be %d-%d", markov.MinNameLen, markov.MaxNameLen)
-	case c.GenMinLen > c.GenMaxLen:
-		return fmt.Errorf("generate shortest length %d is above longest length %d", c.GenMinLen, c.GenMaxLen)
-	case !(c.GenTemp > 0 && c.GenTemp <= maxTemp):
-		return fmt.Errorf("creativity must be above 0 and at most %g", maxTemp)
-	case c.GenOrder < 0 || c.GenOrder > markov.MaxOrder:
-		return fmt.Errorf("generate context length must be 0-%d", markov.MaxOrder)
 	case c.HistoryFile == "":
 		return errors.New("history file must not be empty")
 	}
@@ -206,25 +185,8 @@ var options = []option{
 	},
 	intOption("Edit", "Shortest length (3-24)", func(c *settings) *int { return &c.EditMinLen }),
 	intOption("Edit", "Longest length (3-24)", func(c *settings) *int { return &c.EditMaxLen }),
-	intOption("Generate", "How many usernames", func(c *settings) *int { return &c.GenCount }),
-	intOption("Generate", "Shortest length (3-24)", func(c *settings) *int { return &c.GenMinLen }),
-	intOption("Generate", "Longest length (3-24)", func(c *settings) *int { return &c.GenMaxLen }),
 	{
-		group: "Generate",
-		label: "Creativity (1 = as learned, higher = wilder)",
-		show:  func(c *settings) string { return strconv.FormatFloat(c.GenTemp, 'g', -1, 64) },
-		set: func(c *settings, v string) error {
-			f, err := strconv.ParseFloat(v, 64)
-			if err != nil {
-				return errors.New("enter a number such as 0.7 or 1.5")
-			}
-			c.GenTemp = f
-			return nil
-		},
-	},
-	intOption("Generate", "Context length (0 = the model's)", func(c *settings) *int { return &c.GenOrder }),
-	{
-		group: "Edit and Generate",
+		group: "Edit",
 		label: "Knowledge (own, claude or both)",
 		show:  func(c *settings) string { return c.Knowledge },
 		// Choosing it cycles own → claude → both.
@@ -233,10 +195,10 @@ var options = []option{
 			c.Knowledge = knowledgeChoices[(i+1)%len(knowledgeChoices)]
 		},
 	},
-	boolOption("Edit and Generate", "Unique email style (no plain or decorated)", func(c *settings) *bool { return &c.Unique }),
-	boolOption("Edit and Generate", "Allow usernames the knowledge learned from", func(c *settings) *bool { return &c.AllowKnown }),
+	boolOption("Edit", "Unique email style (no plain or decorated)", func(c *settings) *bool { return &c.Unique }),
+	boolOption("Edit", "Allow usernames the knowledge learned from", func(c *settings) *bool { return &c.AllowKnown }),
 	{
-		group: "Edit and Generate",
+		group: "Edit",
 		label: "Seed (0 = random each time)",
 		show:  func(c *settings) string { return strconv.FormatUint(c.Seed, 10) },
 		set: func(c *settings, v string) error {
@@ -339,7 +301,7 @@ func (s *session) change(o option) error {
 	s.cfg = next
 	if orderChanged {
 		if m, err := s.loadQuiet(); err == nil && m != nil && m.Order() != s.cfg.Order {
-			fmt.Fprintf(s.out, "Note: the current model uses a context length of %d. The new length applies after 6 - Clear own knowledge.\n", m.Order())
+			fmt.Fprintf(s.out, "Note: the current model uses a context length of %d. The new length applies after 5 - Clear own knowledge.\n", m.Order())
 		}
 	}
 	return nil
@@ -352,7 +314,7 @@ func capitalize(s string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// history is how Edit and Generate use the history under these settings.
+// history is how Edit uses the history under these settings.
 func (c settings) history() historyConfig {
 	if !c.HistoryOn {
 		return historyConfig{SameDigits: c.SameDigits}

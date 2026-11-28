@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/bits"
 	"os"
 	"path/filepath"
@@ -27,8 +28,12 @@ import (
 // skips the blocks it doesn't need and decodes the rest on every core.
 const (
 	segmentMagic = "UGHIST1\n"
-	blockLen     = 1 << 16
-	maxPayload   = 64 << 20 // far above what a block of blockLen keys needs
+	// blockLen is how many keys a block holds. Small blocks let a lookup
+	// skip most of them; at 4096 the headers still cost under 1%.
+	blockLen = 1 << 12
+	// maxBlockLen is the largest block read, as earlier versions wrote.
+	maxBlockLen = 1 << 16
+	maxPayload  = 64 << 20 // far above what a block of maxBlockLen keys needs
 )
 
 var errCorrupt = errors.New("history file is damaged")
@@ -145,18 +150,69 @@ func encodeBlock(dst []byte, keys []uint64) []byte {
 
 // decodeBlock decodes a block's keys into dst[:0].
 func decodeBlock(dst []uint64, hdr blockHeader, payload []byte) ([]uint64, error) {
+	return decodeBlockUntil(dst, hdr, payload, math.MaxUint64)
+}
+
+// decodeBlockUntil decodes a block's keys into dst[:0], stopping after the
+// first key at or above limit: a lookup needs no keys past the last one it
+// looks for. The bit reading is written out here, as this loop is where
+// checking a large history spends its time.
+func decodeBlockUntil(dst []uint64, hdr blockHeader, payload []byte, limit uint64) ([]uint64, error) {
 	dst = append(dst[:0], hdr.first)
-	br := bitReader{buf: payload}
-	prev := hdr.first
-	for i := uint64(1); i < hdr.count; i++ {
-		q, ok := br.unary()
-		if !ok || q > 1<<keyBits {
+	prev, k := hdr.first, hdr.k
+	mask := uint64(1)<<k - 1
+	var acc uint64 // bits not yet used, least significant first
+	var n uint     // how many
+	pos := 0
+	refill := func() {
+		if take := (64 - n) / 8; pos+8 <= len(payload) && take > 0 {
+			v := binary.LittleEndian.Uint64(payload[pos:])
+			if take < 8 {
+				v &= 1<<(8*take) - 1 // whole bytes only, so bits above n stay zero
+			}
+			acc |= v << n
+			pos += int(take)
+			n += 8 * take
+			return
+		}
+		for n <= 56 && pos < len(payload) {
+			acc |= uint64(payload[pos]) << n
+			pos++
+			n += 8
+		}
+	}
+	for i := uint64(1); i < hdr.count && prev < limit; i++ {
+		if n < 57 {
+			refill()
+		}
+		var q uint64 // the gap's high part, in unary: q zeros, then a one
+		for acc == 0 {
+			if pos == len(payload) {
+				return nil, errCorrupt
+			}
+			q += uint64(n)
+			n = 0
+			refill()
+		}
+		tz := uint(bits.TrailingZeros64(acc))
+		q += uint64(tz)
+		acc >>= tz + 1
+		n -= tz + 1
+		if n < k {
+			refill()
+			if n < k {
+				return nil, errCorrupt
+			}
+		}
+		if q > 1<<keyBits {
 			return nil, errCorrupt
 		}
-		prev += q<<hdr.k | br.read(hdr.k) + 1
+		prev += q<<k | acc&mask + 1
+		acc >>= k
+		n -= k
 		dst = append(dst, prev)
 	}
-	if prev != hdr.last || br.bad {
+	if uint64(len(dst)) == hdr.count && prev != hdr.last {
 		return nil, errCorrupt
 	}
 	return dst, nil
@@ -196,69 +252,13 @@ func (w *bitWriter) finish() []byte {
 	return w.buf
 }
 
-type bitReader struct {
-	buf []byte
-	pos int
-	acc uint64
-	n   uint
-	bad bool // read past the end
-}
-
-func (r *bitReader) refill() {
-	for r.n <= 56 && r.pos < len(r.buf) {
-		r.acc |= uint64(r.buf[r.pos]) << r.n
-		r.pos++
-		r.n += 8
-	}
-}
-
-func (r *bitReader) read(nb uint) uint64 {
-	if nb == 0 {
-		return 0
-	}
-	if r.n < nb {
-		r.refill()
-		if r.n < nb {
-			r.bad = true
-			return 0
-		}
-	}
-	v := r.acc & (1<<nb - 1)
-	r.acc >>= nb
-	r.n -= nb
-	return v
-}
-
-// unary reads zero bits up to a one, returning how many zeros.
-func (r *bitReader) unary() (uint64, bool) {
-	var q uint64
-	for {
-		if r.n == 0 {
-			r.refill()
-			if r.n == 0 {
-				r.bad = true
-				return 0, false
-			}
-		}
-		if r.acc == 0 {
-			q += uint64(r.n)
-			r.n = 0
-			continue
-		}
-		tz := uint(bits.TrailingZeros64(r.acc))
-		r.acc >>= tz + 1
-		r.n -= tz + 1
-		return q + uint64(tz), true
-	}
-}
-
 // segmentReader reads a segment's blocks in order.
 type segmentReader struct {
-	f       *os.File
-	r       *bufio.Reader
-	payload []byte
-	keys    []uint64
-	i       int
+	f    *os.File
+	r    *bufio.Reader
+	buf  []byte // the last payload read
+	keys []uint64
+	i    int
 }
 
 func openSegment(path string) (*segmentReader, error) {
@@ -277,32 +277,57 @@ func openSegment(path string) (*segmentReader, error) {
 
 func (r *segmentReader) close() { r.f.Close() }
 
-// nextBlock reads the next block's header and payload, returning io.EOF
-// after the last. The payload is valid until the next call.
-func (r *segmentReader) nextBlock() (blockHeader, []byte, error) {
+// nextHeader reads the next block's header, returning io.EOF after the
+// last block. Its payload must then be read with payload or skip.
+func (r *segmentReader) nextHeader() (blockHeader, uint64, error) {
 	var hdr blockHeader
 	count, err := binary.ReadUvarint(r.r)
 	if err == io.EOF {
-		return hdr, nil, io.EOF
+		return hdr, 0, io.EOF
 	}
 	if err != nil {
-		return hdr, nil, err
+		return hdr, 0, err
 	}
 	first, err1 := binary.ReadUvarint(r.r)
 	last, err2 := binary.ReadUvarint(r.r)
 	k, err3 := r.r.ReadByte()
 	size, err4 := binary.ReadUvarint(r.r)
 	if err := errors.Join(err1, err2, err3, err4); err != nil {
-		return hdr, nil, errCorrupt
+		return hdr, 0, errCorrupt
 	}
-	if count == 0 || count > blockLen || k >= keyBits || size > maxPayload || last < first {
-		return hdr, nil, errCorrupt
+	if count == 0 || count > maxBlockLen || k >= keyBits || size > maxPayload || last < first {
+		return hdr, 0, errCorrupt
 	}
-	r.payload = slices.Grow(r.payload[:0], int(size))[:size]
-	if _, err := io.ReadFull(r.r, r.payload); err != nil {
-		return hdr, nil, errCorrupt
+	return blockHeader{count, first, last, uint(k)}, size, nil
+}
+
+// payload reads a block's payload of size bytes. It is valid until the next
+// call.
+func (r *segmentReader) payload(size uint64) ([]byte, error) {
+	r.buf = slices.Grow(r.buf[:0], int(size))[:size]
+	if _, err := io.ReadFull(r.r, r.buf); err != nil {
+		return nil, errCorrupt
 	}
-	return blockHeader{count, first, last, uint(k)}, r.payload, nil
+	return r.buf, nil
+}
+
+// skip passes over a block's payload of size bytes.
+func (r *segmentReader) skip(size uint64) error {
+	if _, err := r.r.Discard(int(size)); err != nil {
+		return errCorrupt
+	}
+	return nil
+}
+
+// nextBlock reads the next block's header and payload, returning io.EOF
+// after the last. The payload is valid until the next call.
+func (r *segmentReader) nextBlock() (blockHeader, []byte, error) {
+	hdr, size, err := r.nextHeader()
+	if err != nil {
+		return hdr, nil, err
+	}
+	payload, err := r.payload(size)
+	return hdr, payload, err
 }
 
 // next returns the segment's next key, or false after the last.
@@ -406,7 +431,7 @@ func (h *History) contains(kind Kind, keys []uint64, progress func(int64)) ([]bo
 type scanJob struct {
 	hdr     blockHeader
 	payload []byte
-	lo      int // first index of keys at or above hdr.first
+	lo, hi  int // keys[lo:hi] are those in the block's range
 }
 
 // scanSegment sets found[i] for each of keys in the segment at path. Blocks
@@ -418,6 +443,7 @@ func scanSegment(path string, keys []uint64, found []bool) error {
 	}
 	defer r.close()
 
+	lo0 := 0 // blocks come in order, so each search starts where the last ended
 	workers := runtime.GOMAXPROCS(0)
 	jobs := make(chan scanJob, 2*workers)
 	var wg sync.WaitGroup
@@ -430,14 +456,14 @@ func scanSegment(path string, keys []uint64, found []bool) error {
 			var block []uint64
 			for job := range jobs {
 				var err error
-				if block, err = decodeBlock(block, job.hdr, job.payload); err != nil {
+				if block, err = decodeBlockUntil(block, job.hdr, job.payload, keys[job.hi-1]); err != nil {
 					mu.Lock()
 					firstErr = cmpOr(firstErr, fmt.Errorf("%s: %w", path, err))
 					mu.Unlock()
 					continue
 				}
 				i, j := job.lo, 0
-				for i < len(keys) && keys[i] <= job.hdr.last && j < len(block) {
+				for i < job.hi && j < len(block) {
 					switch {
 					case keys[i] < block[j]:
 						i++
@@ -455,19 +481,28 @@ func scanSegment(path string, keys []uint64, found []bool) error {
 
 	var readErr error
 	for {
-		hdr, payload, err := r.nextBlock()
+		hdr, size, err := r.nextHeader()
 		if err == io.EOF {
 			break
+		}
+		if err == nil {
+			lo, _ := slices.BinarySearch(keys[lo0:], hdr.first)
+			lo += lo0
+			if lo == len(keys) || keys[lo] > hdr.last {
+				err = r.skip(size) // no key in this block's range
+			} else {
+				hi, _ := slices.BinarySearch(keys[lo:], hdr.last+1)
+				var payload []byte
+				if payload, err = r.payload(size); err == nil {
+					jobs <- scanJob{hdr, slices.Clone(payload), lo, lo + hi}
+				}
+			}
+			lo0 = lo
 		}
 		if err != nil {
 			readErr = fmt.Errorf("%s: %w", path, err)
 			break
 		}
-		lo, _ := slices.BinarySearch(keys, hdr.first)
-		if lo == len(keys) || keys[lo] > hdr.last {
-			continue // no key in this block's range
-		}
-		jobs <- scanJob{hdr, slices.Clone(payload), lo}
 	}
 	close(jobs)
 	wg.Wait()

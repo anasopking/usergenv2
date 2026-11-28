@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/bits"
 	"math/rand/v2"
 	"runtime"
 	"sort"
@@ -472,10 +473,63 @@ func mostCommon(counts map[string]uint32, n int) []string {
 type tables struct {
 	// byText is keyed by a context's UTF-8 bytes, for contexts of any length.
 	byText map[string]dist
-	// full holds just the order-length contexts keyed by packContext, for
+	// full holds just the order-length contexts keyed by pushRune, for
 	// models of order up to maxPackedOrder: the lookup Complete makes for
 	// every character it writes, done without hashing strings.
-	full map[uint64]dist
+	full *packedTable
+}
+
+// packedTable maps packed contexts to their dists: an open-addressing hash
+// table, at most half full. Each slot holds its key and where its dist lies
+// in one shared array, so a lookup costs one cache miss for the slot and one
+// for the dist, where a map costs several.
+type packedTable struct {
+	slots []packedSlot
+	data  []successor // every dist, one after another
+	shift uint
+}
+
+type packedSlot struct {
+	key uint64
+	off uint32 // where the dist starts in data
+	n   uint32 // its length; 0 marks an empty slot
+}
+
+func newPackedTable(contexts, successors int) *packedTable {
+	size := 16
+	for size < 2*contexts {
+		size *= 2
+	}
+	return &packedTable{
+		slots: make([]packedSlot, size),
+		data:  make([]successor, 0, successors),
+		shift: uint(64 - bits.TrailingZeros(uint(size))),
+	}
+}
+
+func (t *packedTable) slot(k uint64) uint64 { return (k * 0x9e3779b97f4a7c15) >> t.shift }
+
+func (t *packedTable) put(k uint64, d dist) {
+	mask := uint64(len(t.slots) - 1)
+	i := t.slot(k)
+	for t.slots[i].n != 0 && t.slots[i].key != k {
+		i = (i + 1) & mask
+	}
+	t.slots[i] = packedSlot{k, uint32(len(t.data)), uint32(len(d))}
+	t.data = append(t.data, d...)
+}
+
+func (t *packedTable) get(k uint64) dist {
+	mask := uint64(len(t.slots) - 1)
+	for i := t.slot(k); ; i = (i + 1) & mask {
+		s := t.slots[i]
+		if s.n == 0 {
+			return nil
+		}
+		if s.key == k {
+			return t.data[s.off : s.off+s.n : s.off+s.n]
+		}
+	}
 }
 
 // Packing 21-bit runes into a uint64 fits three of them.
@@ -523,7 +577,14 @@ func (m *Model) sampler() *tables {
 	}
 	t := &tables{byText: make(map[string]dist, len(rows))}
 	if m.order <= maxPackedOrder {
-		t.full = make(map[uint64]dist)
+		full, successors := 0, 0
+		for ctx, entries := range rows {
+			if utf8.RuneCountInString(ctx) == m.order {
+				full++
+				successors += len(entries)
+			}
+		}
+		t.full = newPackedTable(full, successors)
 	}
 	for ctx, entries := range rows {
 		sort.Slice(entries, func(i, j int) bool { return entries[i].r < entries[j].r })
@@ -539,7 +600,7 @@ func (m *Model) sampler() *tables {
 			for _, r := range ctx {
 				key = pushRune(key, r, m.order)
 			}
-			t.full[key] = d
+			t.full.put(key, d)
 		}
 	}
 	m.table.Store(t)
@@ -608,7 +669,10 @@ func ctxStart(buf []byte, k int) int {
 // maxLen characters.
 func (m *Model) Complete(rng *rand.Rand, prefix string, maxLen int) (string, bool) {
 	t := m.sampler()
-	buf := make([]byte, 0, m.order+len(prefix)+4*8)
+	// A buffer on the stack: most completions fail, and only those that
+	// succeed need a string allocated.
+	var arr [MaxOrder + 4*MaxNameLen]byte
+	buf := arr[:0]
 	for range m.order {
 		buf = append(buf, startRune)
 	}
@@ -626,7 +690,7 @@ func (m *Model) Complete(rng *rand.Rand, prefix string, maxLen int) (string, boo
 	for added := 0; ; added++ {
 		var d dist
 		if t.full != nil {
-			d = t.full[packed]
+			d = t.full.get(packed)
 		} else {
 			d = t.byText[string(buf[ctxStart(buf, m.order):])]
 		}

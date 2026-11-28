@@ -47,14 +47,6 @@ func TestHistoryStopsRepeatsAcrossLists(t *testing.T) {
 	if n := overlap(a, b, markov.FoldHash); n > 0 {
 		t.Errorf("%d usernames given twice with the history on", n)
 	}
-	// Generate doesn't repeat them either.
-	names, _, err := generateNew(claude(), 300, markov.GenerateOptions{MinLen: 4, MaxLen: 16, Temperature: 1}, true, 9, hist, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n := overlap(append(a, b...), names, markov.FoldHash); n > 0 {
-		t.Errorf("Generate gave %d edited usernames again", n)
-	}
 }
 
 func TestHistorySameDigits(t *testing.T) {
@@ -96,13 +88,13 @@ func TestMenuHistory(t *testing.T) {
 	writeFile(t, "given.txt", "maria.garcia92\nkevin.hollis\n")
 	writeFile(t, "mine.txt", "maria.garcia92\n")
 	got := runMenu(t,
-		"7", "1", "given.txt", "0", // import
+		"6", "1", "given.txt", "0", // import
 		"2", "", "", "2", "", "mine.txt", // edit
-		"7", "2", "yes", "0", // clear
+		"6", "2", "yes", "0", // clear
 		"0",
 	)
 	mustContain(t, got,
-		"7 - History (usernames never given twice)",
+		"6 - History (usernames never given twice)",
 		"Empty: nothing given yet.",
 		"Added 2 usernames to the history",
 		"You can delete that file now",

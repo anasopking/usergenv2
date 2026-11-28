@@ -50,19 +50,17 @@ func menu(in io.Reader, out io.Writer, settingsPath string) error {
 		case "2":
 			err = s.edit()
 		case "3":
-			err = s.generate()
-		case "4":
 			err = s.info()
-		case "5":
+		case "4":
 			err = s.settingsScreen()
-		case "6":
+		case "5":
 			err = s.clear()
-		case "7":
+		case "6":
 			err = s.historyScreen()
 		case "0", "q", "exit", "quit":
 			return nil
 		default:
-			fmt.Fprintln(out, "Choose 1-7, or 0 to exit.")
+			fmt.Fprintln(out, "Choose 1-6, or 0 to exit.")
 			continue
 		}
 		if errors.Is(err, io.EOF) {
@@ -82,11 +80,10 @@ func (s *session) printMenu() {
 	fmt.Fprintf(s.out, `
   1 - %s
   2 - Edit
-  3 - Generate
-  4 - Knowledge info
-  5 - Settings
-  6 - Clear own knowledge
-  7 - History (usernames never given twice)
+  3 - Knowledge info
+  4 - Settings
+  5 - Clear own knowledge
+  6 - History (usernames never given twice)
   0 - Exit
 `, training)
 }
@@ -286,62 +283,6 @@ func (s *session) remember(next settings) error {
 	return nil
 }
 
-func (s *session) generate() error {
-	models, choice, err := s.chooseKnowledge()
-	if err != nil {
-		return err
-	}
-	next := s.cfg
-	next.Knowledge = choice
-	if err := s.remember(next); err != nil {
-		return err
-	}
-	c := s.cfg
-	p := startProgress(s.out, "Generating", int64(c.GenCount))
-	names, skipped, err := generateNew(models, c.GenCount, markov.GenerateOptions{
-		MinLen:      c.GenMinLen,
-		MaxLen:      c.GenMaxLen,
-		Temperature: c.GenTemp,
-		Order:       c.GenOrder,
-		AllowKnown:  c.AllowKnown,
-	}, c.Unique, orRandom(c.Seed), c.history(), nil, func(found int) { p.done.Store(int64(found)) })
-	elapsed := p.end(err == nil)
-	if err != nil {
-		return err
-	}
-	if len(names) == 0 {
-		fmt.Fprintf(s.out, "No new usernames found%s. Train on more usernames, or raise Creativity in Settings.\n", skippedNote(skipped))
-		return nil
-	}
-
-	f, err := newNumberedFile(".", "generated")
-	if err != nil {
-		return err
-	}
-	defer f.discard()
-	for _, name := range names {
-		f.writeLine(name)
-	}
-	out, err := f.keep()
-	if err != nil {
-		return err
-	}
-	if err := c.history().remember(names); err != nil {
-		return err
-	}
-	fmt.Fprintf(s.out, "Saved %s new usernames to %s in %s%s\n", formatCount(len(names)), out, formatDuration(elapsed), skippedNote(skipped))
-	fmt.Fprintf(s.out, "  %s", strings.Join(names[:min(10, len(names))], ", "))
-	if len(names) > 10 {
-		fmt.Fprint(s.out, ", ...")
-	}
-	fmt.Fprintln(s.out)
-	if len(names) < c.GenCount {
-		fmt.Fprintf(s.out, "Only %s of %s found: train on more usernames, or raise Creativity or lower Context length in Settings.\n",
-			formatCount(len(names)), formatCount(c.GenCount))
-	}
-	return nil
-}
-
 func (s *session) info() error {
 	own, err := s.loadQuiet()
 	if err != nil {
@@ -388,7 +329,7 @@ func (s *session) historyScreen() error {
 			return err
 		}
 		if !s.cfg.HistoryOn {
-			fmt.Fprintln(s.out, "  It is off: turn it on in 5 - Settings.")
+			fmt.Fprintln(s.out, "  It is off: turn it on in 4 - Settings.")
 		}
 		same := "different digits make a new name (john.smith92, john.smith93)"
 		if s.cfg.SameDigits {

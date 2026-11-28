@@ -45,6 +45,15 @@ var (
 	// ... and these end surnames too (coleman, freeman, samking), so they
 	// come off only when what comes before isn't a name.
 	nameSuffixes = []string{"man", "king"}
+
+	// suffixesByLast groups joinedSuffixes by their last letter, in order,
+	// so TrimJoined tries only those that could match.
+	suffixesByLast = func() (t [256][]string) {
+		for _, s := range joinedSuffixes {
+			t[s[len(s)-1]] = append(t[s[len(s)-1]], s)
+		}
+		return t
+	}()
 )
 
 // Decoration reports whether word is one people put around a name rather
@@ -55,8 +64,10 @@ func Decoration(word string) bool { return decorations[strings.ToLower(word)] }
 // noahplayz → noah, lilzara → zara, thebiscuit → biscuit, tacoman → taco.
 // It returns word, lowercased, if there is none, and always for a known
 // name (coleman, theresa).
-func TrimJoined(word string) string {
-	w := strings.ToLower(word)
+func TrimJoined(word string) string { return trimJoined(strings.ToLower(word)) }
+
+// trimJoined is TrimJoined for a word already in lower case.
+func trimJoined(w string) string {
 	if names[w] {
 		return w
 	}
@@ -74,7 +85,10 @@ func TrimJoined(word string) string {
 			break
 		}
 	}
-	for _, s := range joinedSuffixes {
+	if w == "" {
+		return w
+	}
+	for _, s := range suffixesByLast[w[len(w)-1]] {
 		if rest, ok := strings.CutSuffix(w, s); ok && len(rest) >= 3 {
 			return rest
 		}
@@ -94,26 +108,44 @@ func Unique(name string) bool {
 	if len(name) >= 2 && (strings.EqualFold(name[:2], "xx") || strings.EqualFold(name[len(name)-2:], "xx")) {
 		return false
 	}
-	segs := markov.Split(name)
+	var buf [16]markov.Segment
+	segs := markov.AppendSplit(buf[:0], name)
+	lower := isLower(name)
 	for i, seg := range segs {
 		if seg.Kind != markov.Word {
 			continue
 		}
-		w := strings.ToLower(seg.Text)
-		if decorations[w] || w == "x" && (i == 0 || i == len(segs)-1) || TrimJoined(w) != w {
+		w := seg.Text
+		if !lower {
+			w = strings.ToLower(w)
+		}
+		if decorations[w] || w == "x" && (i == 0 || i == len(segs)-1) || trimJoined(w) != w {
 			return false
 		}
 	}
-	return !plain(segs)
+	return !plainWords(segs, lower)
 }
 
 // Plain reports whether name is so plain that it is almost surely taken:
 // a name on its own (stefan), a very common name with a birth year or up to
 // two digits (emma2008, john92), or two very common names or an initial
 // and one (johnkevin, john.smith, jsmith).
-func Plain(name string) bool { return plain(markov.Split(name)) }
+func Plain(name string) bool { return plainWords(markov.Split(name), false) }
 
-func plain(segs []markov.Segment) bool {
+// isLower reports whether name is ASCII without upper case letters, so its
+// words needn't be lowercased.
+func isLower(name string) bool {
+	for i := range len(name) {
+		if c := name[i]; c >= 0x80 || 'A' <= c && c <= 'Z' {
+			return false
+		}
+	}
+	return true
+}
+
+// plainWords is Plain for name's segments; lower says they are lowercase
+// already.
+func plainWords(segs []markov.Segment, lower bool) bool {
 	var words [2]string
 	nw := 0
 	num := ""
@@ -123,7 +155,10 @@ func plain(segs []markov.Segment) bool {
 			if nw == len(words) {
 				return false
 			}
-			words[nw] = strings.ToLower(seg.Text)
+			words[nw] = seg.Text
+			if !lower {
+				words[nw] = strings.ToLower(seg.Text)
+			}
 			nw++
 		case markov.Number:
 			if num != "" {

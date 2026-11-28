@@ -61,8 +61,8 @@ func TestAddThenSeen(t *testing.T) {
 	if err := h.Add([]string{"maria.garcia92", "tobiaslindqvist", "kevin.hollis"}); err != nil {
 		t.Fatal(err)
 	}
-	got := seen(t, h, Exact, "Maria.Garcia92", "maria.garcia93", "tobiaslindqvist", "new.name")
-	if want := []bool{true, false, true, false}; !slices.Equal(got, want) {
+	got := seen(t, h, Exact, "Maria.Garcia92", "maria.garcia93", "tobiaslindqvist", "new.name", "maria.garcia92", "new.name")
+	if want := []bool{true, false, true, false, true, false}; !slices.Equal(got, want) {
 		t.Errorf("Exact: got %v, want %v", got, want)
 	}
 	got = seen(t, h, Digitless, "maria.garcia93", "maria.garcia", "kevin.hollis7", "new.name")
@@ -161,7 +161,7 @@ func TestImport(t *testing.T) {
 
 func TestBlockRoundTrip(t *testing.T) {
 	rng := rand.New(rand.NewPCG(3, 4))
-	for _, n := range []int{1, 2, 3, 100, blockLen} {
+	for _, n := range []int{1, 2, 3, 100, blockLen, maxBlockLen} {
 		for _, spread := range []uint64{1, 1000, 1 << keyBits} {
 			keys := make([]uint64, 0, n)
 			set := map[uint64]bool{}
@@ -177,6 +177,12 @@ func TestBlockRoundTrip(t *testing.T) {
 			got, err := decodeBlock(nil, hdr, payload)
 			if err != nil || !slices.Equal(got, keys) {
 				t.Fatalf("n=%d spread=%d: round trip failed: %v", n, spread, err)
+			}
+			// Stopping early gives the keys up to the first at or above limit.
+			limit := keys[len(keys)/2]
+			part, err := decodeBlockUntil(nil, hdr, payload, limit)
+			if err != nil || !slices.Equal(part, keys[:len(keys)/2+1]) {
+				t.Fatalf("n=%d spread=%d: early stop gave %d keys, want %d: %v", n, spread, len(part), len(keys)/2+1, err)
 			}
 		}
 	}
@@ -231,3 +237,36 @@ func TestClear(t *testing.T) {
 }
 
 func bufioReader(b []byte) *bufio.Reader { return bufio.NewReader(bytes.NewReader(b)) }
+
+// A damaged block is reported, never read as other keys.
+func TestDamagedBlock(t *testing.T) {
+	keys := []uint64{5, 90, 1000, 1 << 40}
+	enc := encodeBlock(nil, keys)
+	hdr, payload := parseBlock(t, enc)
+	for i := range payload {
+		bad := slices.Clone(payload)
+		bad[i] ^= 0xff
+		if got, err := decodeBlock(nil, hdr, bad); err == nil && !slices.Equal(got, keys) {
+			t.Errorf("byte %d damaged: decoded %v without error", i, got)
+		}
+	}
+	if _, err := decodeBlock(nil, hdr, payload[:len(payload)-1]); err == nil {
+		t.Error("cut payload decoded without error")
+	}
+}
+
+func TestRadixSort(t *testing.T) {
+	rng := rand.New(rand.NewPCG(7, 8))
+	a := make([]keyIndex, 100_000)
+	for i := range a {
+		a[i] = keyIndex{rng.Uint64N(1 << keyBits), uint32(i)}
+		if i%10 == 0 {
+			a[i].key = a[i/2].key // repeats
+		}
+	}
+	want := slices.Clone(a)
+	slices.SortStableFunc(want, func(x, y keyIndex) int { return compare(x.key, y.key) })
+	if got := radixSort(a, make([]keyIndex, len(a))); !slices.Equal(got, want) {
+		t.Error("radixSort differs from a stable sort")
+	}
+}

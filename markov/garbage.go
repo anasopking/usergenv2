@@ -2,7 +2,6 @@ package markov
 
 import (
 	"errors"
-	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -49,20 +48,46 @@ var placeholders = map[string]bool{
 	"undefined": true, "unknown": true, "user": true, "username": true,
 }
 
-// sequences holds every run of sequenceLen letters along a keyboard row or
-// the alphabet, forwards and backwards, so Check can look each window up.
-var sequences = func() map[string]bool {
-	seqs := map[string]bool{}
-	for _, s := range []string{"qwertyuiop", "asdfghjkl", "zxcvbnm", "abcdefghijklmnopqrstuvwxyz"} {
-		r := []rune(s)
-		rev := slices.Clone(r)
-		slices.Reverse(rev)
-		for i := 0; i+sequenceLen <= len(r); i++ {
-			seqs[string(r[i:i+sequenceLen])] = true
-			seqs[string(rev[i:i+sequenceLen])] = true
+// sequenceSteps[a][b] has bit d set when b follows a along direction d: a
+// keyboard row or the alphabet, forwards or backwards. A run of sequenceLen
+// letters is sequenceLen-1 steps sharing a direction, which Check finds with
+// one table lookup per letter and no hashing.
+var sequenceSteps = func() (t [utf8.RuneSelf][utf8.RuneSelf]uint8) {
+	for i, s := range []string{"qwertyuiop", "asdfghjkl", "zxcvbnm", "abcdefghijklmnopqrstuvwxyz"} {
+		for j := 0; j+1 < len(s); j++ {
+			t[s[j]][s[j+1]] |= 1 << (2 * i)
+			t[s[j+1]][s[j]] |= 1 << (2*i + 1)
 		}
 	}
-	return seqs
+	return t
+}()
+
+// hasSequence reports whether lower holds sequenceLen letters in a row along
+// a keyboard row or the alphabet. The sequences are ASCII, so following bytes
+// finds them even in UTF-8.
+func hasSequence(lower []byte) bool {
+	// run is the directions shared by the last 1, 2 and 3 steps.
+	var run1, run2, run3 uint8
+	for i := 1; i < len(lower); i++ {
+		a, b := lower[i-1], lower[i]
+		var step uint8
+		if a < utf8.RuneSelf && b < utf8.RuneSelf {
+			step = sequenceSteps[a][b]
+		}
+		if run3&step != 0 {
+			return true
+		}
+		run1, run2, run3 = step, run1&step, run2&step
+	}
+	return false
+}
+
+// isVowel marks the Latin vowels, y included, in either case.
+var isVowel = func() (t [utf8.RuneSelf]bool) {
+	for _, c := range []byte("aeiouyAEIOUY") {
+		t[c] = true
+	}
+	return t
 }()
 
 // Check returns a *GarbageError if name is not worth learning from.
@@ -124,11 +149,8 @@ func Check(name string) error {
 	if isHexID(lower) {
 		return reject("looks like an ID")
 	}
-	// The sequences are ASCII, so byte windows find them even in UTF-8.
-	for i := 0; i+sequenceLen <= len(lower); i++ {
-		if sequences[string(lower[i:i+sequenceLen])] {
-			return reject("keyboard or alphabet sequence")
-		}
+	if hasSequence(lower) {
+		return reject("keyboard or alphabet sequence")
 	}
 	if (ascii && repeats(lower)) || (!ascii && repeats([]rune(string(lower)))) {
 		return reject("repeated pattern")
@@ -144,9 +166,9 @@ func Check(name string) error {
 			digitRun = 0
 		}
 
-		if r < utf8.RuneSelf && unicode.IsLetter(r) {
+		if r < utf8.RuneSelf && asciiClass[r]&classKind == uint8(Word) {
 			latin++
-			if strings.IndexByte("aeiouyAEIOUY", byte(r)) >= 0 {
+			if isVowel[r] {
 				vowels++
 				consonantRun = 0
 			} else if consonantRun++; consonantRun > maxConsonantRun {

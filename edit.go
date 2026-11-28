@@ -15,7 +15,7 @@ import (
 
 // Edit module: rewrite the usernames in a file using what the model learned.
 
-// uniqueUsage describes the -unique flag of edit and generate.
+// uniqueUsage describes the -unique flag of edit.
 const uniqueUsage = "only lowercase email-style usernames, without decorations (its, xX, playz, .io) or plain names (johnkevin, emma2008)"
 
 const (
