@@ -202,7 +202,7 @@ func (s *session) edit() error {
 		return err
 	}
 	opts := edit.Options{AllowKnown: s.cfg.AllowKnown, MinLen: minLen, MaxLen: maxLen, Unique: s.cfg.Unique}
-	summary, err := editFile(models, path, opts, wanted, s.cfg.Seed, ".", s.out, s.cfg.history())
+	summary, err := editFile(models, path, opts, wanted, s.cfg.Seed, ".", s.out, s.cfg.history(), saveOptions{s.cfg.Suffix, s.cfg.Shuffle})
 	if err != nil {
 		return err
 	}

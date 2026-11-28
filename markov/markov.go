@@ -196,6 +196,15 @@ func (m *Model) LearnFrom(r io.Reader, onRejected func(name, reason string)) (Le
 	return res, err
 }
 
+// UserPart returns the part of name before an @, so john.smith@hotmail.com
+// is edited, and remembered, as john.smith.
+func UserPart(name string) string {
+	if i := strings.IndexByte(name, '@'); i >= 0 {
+		return name[:i]
+	}
+	return name
+}
+
 // ScanNames calls fn with every username in r: one per line, trimmed, with
 // blank lines and lines starting with # skipped.
 func ScanNames(r io.Reader, fn func(string)) error {

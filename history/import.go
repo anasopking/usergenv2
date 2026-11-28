@@ -123,6 +123,9 @@ func (h *History) read(r io.Reader) (int64, [len(kindDirs)][]string, error) {
 						line, chunk = chunk, nil
 					}
 					line = bytes.TrimSpace(line)
+					if i := bytes.IndexByte(line, '@'); i >= 0 {
+						line = line[:i] // john.smith@hotmail.com is remembered as john.smith
+					}
 					if len(line) == 0 || line[0] == '#' {
 						continue
 					}

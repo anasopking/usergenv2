@@ -23,7 +23,7 @@ func editTwice(t *testing.T, hist historyConfig, list1, list2 string) ([]string,
 	for i, list := range []string{list1, list2} {
 		writeFile(t, "in.txt", list)
 		dir := t.TempDir()
-		if _, err := editFile(claude(), "in.txt", opts, 150, uint64(i+1), dir, nil, hist); err != nil {
+		if _, err := editFile(claude(), "in.txt", opts, 150, uint64(i+1), dir, nil, hist, saveOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		if files, _ := filepath.Glob(dir + "/edited_*.txt"); len(files) == 1 {

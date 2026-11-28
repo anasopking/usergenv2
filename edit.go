@@ -48,9 +48,15 @@ func editCommand(args []string) error {
 	allowKnown := flags.Bool("allow-known", false, "allow edits that are usernames the model learned from")
 	unique := flags.Bool("unique", true, uniqueUsage)
 	hist := historyFlags(flags)
+	suffix := flags.String("suffix", defaultSuffix, `added to each saved username, like @hotmail.com; "" for nothing (the history keeps them without it)`)
+	shuffle := flags.Bool("shuffle", true, "save the usernames in random order")
 	flags.Parse(args)
 	if flags.NArg() != 1 {
 		return errors.New("edit needs exactly one file of usernames")
+	}
+	end, err := parseSuffix(*suffix)
+	if err != nil {
+		return fmt.Errorf("-suffix: %w", err)
 	}
 
 	wanted, err := parseWanted(*n)
@@ -69,7 +75,7 @@ func editCommand(args []string) error {
 		fmt.Fprintln(os.Stderr, note)
 	}
 	opts := edit.Options{AllowKnown: *allowKnown, MinLen: *minLen, MaxLen: *maxLen, Unique: *unique}
-	summary, err := editFile(models, flags.Arg(0), opts, wanted, *seed, ".", terminalOrNil(os.Stderr), hist())
+	summary, err := editFile(models, flags.Arg(0), opts, wanted, *seed, ".", terminalOrNil(os.Stderr), hist(), saveOptions{end, *shuffle})
 	if err != nil {
 		return err
 	}
@@ -86,7 +92,7 @@ func editCommand(args []string) error {
 // there are. Where some can't make their share, the others make more, in
 // rounds asking each for four times as many, then for every edit the
 // knowledge allows. If even that falls short, the summary says so.
-func editFile(models []*markov.Model, path string, opts edit.Options, wanted int64, seed uint64, dir string, bar io.Writer, hist historyConfig) (string, error) {
+func editFile(models []*markov.Model, path string, opts edit.Options, wanted int64, seed uint64, dir string, bar io.Writer, hist historyConfig, save saveOptions) (string, error) {
 	if opts.MinLen == 0 {
 		opts.MinLen = markov.MinNameLen
 	}
@@ -123,7 +129,7 @@ func editFile(models []*markov.Model, path string, opts edit.Options, wanted int
 	if _, err := in.Seek(0, io.SeekStart); err != nil {
 		return "", err
 	}
-	if err := markov.ScanNames(bufio.NewReaderSize(in, 1<<20), func(name string) { seen.Add(key(name)) }); err != nil {
+	if err := markov.ScanNames(bufio.NewReaderSize(in, 1<<20), func(name string) { seen.Add(key(markov.UserPart(name))) }); err != nil {
 		return "", fmt.Errorf("reading %s: %w", path, err)
 	}
 
@@ -219,12 +225,25 @@ func editFile(models []*markov.Model, path string, opts edit.Options, wanted int
 	if err := out.Close(); err != nil {
 		return "", err
 	}
-	saved, err := placeNumbered(out.Name(), dir, "edited", int(total))
+	// out holds the usernames as they are, for the history; the file saved
+	// may add an ending to each, and shuffle them.
+	final := out.Name()
+	if save.Suffix != "" || save.Shuffle {
+		if final, err = finishFile(out.Name(), dir, save, r.seed, bar); err != nil {
+			return "", err
+		}
+		defer os.Remove(final) // no-op once renamed
+	}
+	saved, err := placeNumbered(final, dir, "edited", int(total))
 	if err != nil {
 		return "", err
 	}
 	if hist.Path != "" {
-		if err := rememberFile(hist.Path, saved, bar); err != nil {
+		bare := out.Name()
+		if final == bare {
+			bare = saved
+		}
+		if err := rememberFile(hist.Path, bare, saved, bar); err != nil {
 			return "", err
 		}
 	}
@@ -432,8 +451,8 @@ func (b *keyBuckets) sorted() []uint64 {
 }
 
 // rememberFile adds every username in the file at path to the history at
-// dir, drawing a progress bar on bar.
-func rememberFile(dir, path string, bar io.Writer) error {
+// dir, drawing a progress bar on bar. saved is where they were saved.
+func rememberFile(dir, path, saved string, bar io.Writer) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -451,7 +470,7 @@ func rememberFile(dir, path string, bar io.Writer) error {
 	err = h.AddFrom(p.reader(f, 1))
 	p.end(err == nil)
 	if err != nil {
-		return fmt.Errorf("the usernames were saved to %s, but adding them to the history failed: %w", path, err)
+		return fmt.Errorf("the usernames were saved to %s, but adding them to the history failed: %w", saved, err)
 	}
 	return nil
 }

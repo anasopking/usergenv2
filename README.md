@@ -106,6 +106,23 @@ slowly, so only a number asked for, which tells it when to stop, goes
 that deep: from a list of 100,000, `max` made 80M in about a minute, and
 asking for 150M made 150M in under 4 minutes.
 
+### Saved as email addresses, shuffled
+
+Each saved username gets `@hotmail.com` added, and they are saved in
+random order:
+
+```
+maxime.walter@hotmail.com
+pamela.lockwood340@hotmail.com
+charlottevalentina05@hotmail.com
+```
+
+The [history](#history) keeps them without the ending, so they are still
+never given again, whatever ending you use. Change the ending, or turn it
+or the shuffle off, in Settings (15 and 16), or with `-suffix` and
+`-shuffle`. Lists with endings can be edited or added to the history as
+they are: everything from the `@` on is left out.
+
 Making 100M takes about 1.2 GB of memory, to keep every username distinct;
 more if it has to go deep for few usernames.
 
@@ -233,6 +250,9 @@ Settings (saved in usergen.settings.json)
    12  Skip usernames given before                    on
    13  Same name with other digits counts as given    off
    14  File                                           usergen.history
+  Saving
+   15  Add to each saved username (none for nothing)  @hotmail.com
+   16  Shuffle saved usernames                        on
     0  Back
 ```
 
@@ -366,6 +386,8 @@ terminal.
 | `-history` | edit, history | the history's directory (default `usergen.history`) |
 | `-no-history` | edit | don't skip or remember usernames given before |
 | `-same-digits` | edit | a username with other digits counts as the same |
+| `-suffix` | edit | added to each saved username (default `@hotmail.com`; `""` for nothing) |
+| `-shuffle` | edit | save the usernames in random order (default `true`) |
 
 ## Own knowledge file
 

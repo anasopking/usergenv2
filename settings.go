@@ -34,6 +34,8 @@ type settings struct {
 	HistoryOn    bool   `json:"history"`      // skip and remember usernames given before
 	SameDigits   bool   `json:"same_digits"`  // john.smith92 counts as given once john.smith93 is
 	HistoryFile  string `json:"history_file"` // where the history is kept
+	Suffix       string `json:"suffix"`       // added to each saved username, like @hotmail.com
+	Shuffle      bool   `json:"shuffle"`      // save the usernames in random order
 }
 
 func defaultSettings() settings {
@@ -47,6 +49,8 @@ func defaultSettings() settings {
 		Unique:      true,
 		HistoryOn:   true,
 		HistoryFile: defaultHistory,
+		Suffix:      defaultSuffix,
+		Shuffle:     true,
 	}
 }
 
@@ -225,6 +229,20 @@ var options = []option{
 			return nil
 		},
 	},
+	{
+		group: "Saving",
+		label: "Add to each saved username (none for nothing)",
+		show:  func(c *settings) string { return suffixLabel(c.Suffix) },
+		set: func(c *settings, v string) error {
+			end, err := parseSuffix(v)
+			if err != nil {
+				return err
+			}
+			c.Suffix = end
+			return nil
+		},
+	},
+	boolOption("Saving", "Shuffle saved usernames", func(c *settings) *bool { return &c.Shuffle }),
 }
 
 // settingsScreen lets the user view and change settings until they go back.

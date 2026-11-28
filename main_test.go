@@ -72,10 +72,15 @@ func mustGlob(t *testing.T, pattern string) string {
 	return files[0]
 }
 
-// editedFile returns the lines of the one edited_*.txt file.
+// editedFile returns the usernames in the one edited_*.txt file, without
+// the ending (defaultSuffix) the menu and commands add to each.
 func editedFile(t *testing.T) []string {
 	t.Helper()
-	return readLines(t, mustGlob(t, "edited_*.txt"))
+	lines := readLines(t, mustGlob(t, "edited_*.txt"))
+	for i, l := range lines {
+		lines[i] = strings.TrimSuffix(l, defaultSuffix)
+	}
+	return lines
 }
 
 func TestMenuTrainThenEditOwn(t *testing.T) {

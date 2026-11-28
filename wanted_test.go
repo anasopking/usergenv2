@@ -23,7 +23,7 @@ func TestEditFillsFromOtherNames(t *testing.T) {
 	// One name the knowledge can edit, and nine it can't.
 	writeFile(t, "in.txt", "maria.garcia92\n"+strings.Repeat("zzqxv\n", 9))
 	var bar strings.Builder
-	summary, err := editFile(claude(), "in.txt", edit.Options{Unique: true}, 60, 1, ".", &bar, historyConfig{})
+	summary, err := editFile(claude(), "in.txt", edit.Options{Unique: true}, 60, 1, ".", &bar, historyConfig{}, saveOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestEditFillsFromOtherNames(t *testing.T) {
 func TestEditSaysWhenItRunsOut(t *testing.T) {
 	t.Chdir(t.TempDir())
 	writeFile(t, "in.txt", "maria.garcia92\nkevin.hollis\n")
-	summary, err := editFile(claude(), "in.txt", edit.Options{Unique: true, MaxLen: 12}, 1_000_000_000, 1, ".", nil, historyConfig{})
+	summary, err := editFile(claude(), "in.txt", edit.Options{Unique: true, MaxLen: 12}, 1_000_000_000, 1, ".", nil, historyConfig{}, saveOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestEditSaysWhenItRunsOut(t *testing.T) {
 	}
 
 	// max makes as many, and says it is all there is.
-	summary, err = editFile(claude(), "in.txt", edit.Options{Unique: true, MaxLen: 12}, 0, 1, t.TempDir(), nil, historyConfig{})
+	summary, err = editFile(claude(), "in.txt", edit.Options{Unique: true, MaxLen: 12}, 0, 1, t.TempDir(), nil, historyConfig{}, saveOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,11 +68,11 @@ func TestEditBarsEnd(t *testing.T) {
 	t.Chdir(t.TempDir())
 	writeFile(t, "in.txt", "maria.garcia92\nkevin.hollis\n")
 	hist := historyConfig{Path: "h"}
-	if _, err := editFile(claude(), "in.txt", edit.Options{Unique: true}, 50, 1, ".", nil, hist); err != nil {
+	if _, err := editFile(claude(), "in.txt", edit.Options{Unique: true}, 50, 1, ".", nil, hist, saveOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	var bar syncBuffer
-	if _, err := editFile(claude(), "in.txt", edit.Options{Unique: true}, 50, 2, t.TempDir(), &bar, hist); err != nil {
+	if _, err := editFile(claude(), "in.txt", edit.Options{Unique: true}, 50, 2, t.TempDir(), &bar, hist, saveOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	before := bar.String()
@@ -104,7 +104,7 @@ func (s *syncBuffer) String() string {
 // maxCount is how many edits max makes of in.txt with models.
 func maxCount(t *testing.T, models []*markov.Model) int {
 	t.Helper()
-	summary, err := editFile(models, "in.txt", edit.Options{Unique: true}, 0, 1, t.TempDir(), nil, historyConfig{})
+	summary, err := editFile(models, "in.txt", edit.Options{Unique: true}, 0, 1, t.TempDir(), nil, historyConfig{}, saveOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestDeeperRoundsFindMore(t *testing.T) {
 	writeFile(t, "in.txt", "maria.garcia92\nkevin.hollis\n")
 	full := maxCount(t, claude())
 	want := full + full/2
-	summary, err := editFile(claude(), "in.txt", edit.Options{Unique: true}, int64(want), 1, t.TempDir(), nil, historyConfig{})
+	summary, err := editFile(claude(), "in.txt", edit.Options{Unique: true}, int64(want), 1, t.TempDir(), nil, historyConfig{}, saveOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,12 +158,12 @@ func TestHistoryFewRoundsExactCount(t *testing.T) {
 	t.Chdir(t.TempDir())
 	writeFile(t, "in.txt", "maria.garcia92\nkevin.hollis\ntobiaslindqvist\nnoah.carter\n")
 	hist := historyConfig{Path: "h"}
-	if _, err := editFile(claude(), "in.txt", edit.Options{Unique: true}, 400, 1, t.TempDir(), nil, hist); err != nil {
+	if _, err := editFile(claude(), "in.txt", edit.Options{Unique: true}, 400, 1, t.TempDir(), nil, hist, saveOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	var bar syncBuffer
 	dir := t.TempDir()
-	summary, err := editFile(claude(), "in.txt", edit.Options{Unique: true}, 400, 2, dir, &bar, hist)
+	summary, err := editFile(claude(), "in.txt", edit.Options{Unique: true}, 400, 2, dir, &bar, hist, saveOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

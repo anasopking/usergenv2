@@ -115,6 +115,7 @@ func (e *Editor) Run(in io.Reader, out io.Writer, opts RunOptions) (int64, error
 		}
 		scanErr = markov.ScanNames(in, func(name string) {
 			defer func() { line++ }()
+			name = markov.UserPart(name)
 			if stop.Load() || opts.Skip != nil && opts.Skip(line) {
 				return
 			}
