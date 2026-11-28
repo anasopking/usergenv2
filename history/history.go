@@ -403,7 +403,7 @@ func (h *History) addKeys(kind Kind, keys []uint64) error {
 	if _, err := w.finish(); err != nil {
 		return err
 	}
-	return h.compact(kind)
+	return h.compact(kind, nil)
 }
 
 // maxSegments is how many segments a kind may have before the smallest are
@@ -413,54 +413,52 @@ const maxSegments = 16
 // compact merges the two smallest segments while they are about the same
 // size, or while there are too many. Big segments are thus rewritten only
 // when as much again has been added, so adding stays fast.
-func (h *History) compact(kind Kind) error {
+func (h *History) compact(kind Kind, c *mergeCounter) error {
 	for {
 		segs, err := h.segments(kind)
 		if err != nil {
 			return err
 		}
-		if len(segs) < 2 || len(segs) <= maxSegments && segs[1].count > 2*segs[0].count {
+		if !needsMerge(segs) {
 			return nil
 		}
-		if err := h.merge(kind, segs[:2]); err != nil {
+		if err := h.merge(kind, segs[:2], c); err != nil {
 			return err
 		}
 	}
 }
 
-// mergeFanIn is how many segments are merged at once when merging all.
+// needsMerge reports whether compact would merge segs' two smallest.
+func needsMerge(segs []segment) bool {
+	return len(segs) >= 2 && (len(segs) > maxSegments || segs[1].count <= 2*segs[0].count)
+}
+
+// compactBytes is how many bytes compact would read from segs: it plays
+// out the merges compact would make, without making them.
+func compactBytes(segs []segment) int64 {
+	segs = slices.Clone(segs)
+	var read int64
+	for needsMerge(segs) {
+		merged := segment{count: segs[0].count + segs[1].count, size: segs[0].size + segs[1].size}
+		read += merged.size
+		segs = append(segs[2:], merged)
+		slices.SortFunc(segs, func(a, b segment) int { return compare(a.count, b.count) })
+	}
+	return read
+}
+
+// mergeFanIn is how many segments are merged at once.
 const mergeFanIn = 64
 
-// mergeAll merges kind's segments into one.
-func (h *History) mergeAll(kind Kind) error {
-	for {
-		segs, err := h.segments(kind)
-		if err != nil {
-			return err
-		}
-		if len(segs) < 2 {
-			return nil
-		}
-		for i := 0; i < len(segs); i += mergeFanIn {
-			group := segs[i:min(i+mergeFanIn, len(segs))]
-			if len(group) < 2 {
-				continue
-			}
-			if err := h.merge(kind, group); err != nil {
-				return err
-			}
-		}
-	}
-}
-
 // merge replaces segs with one segment holding all their keys once.
-func (h *History) merge(kind Kind, segs []segment) error {
-	_, err := h.mergeTo(kind, segs)
+func (h *History) merge(kind Kind, segs []segment, c *mergeCounter) error {
+	_, err := h.mergeTo(kind, segs, c)
 	return err
 }
 
-// mergeTo is merge, returning the new segment's path.
-func (h *History) mergeTo(kind Kind, segs []segment) (string, error) {
+// mergeTo is merge, returning the new segment's path. c, if not nil, counts
+// the bytes read.
+func (h *History) mergeTo(kind Kind, segs []segment, c *mergeCounter) (string, error) {
 	readers := make([]*segmentReader, 0, len(segs))
 	defer func() {
 		for _, r := range readers {
@@ -468,7 +466,7 @@ func (h *History) mergeTo(kind Kind, segs []segment) (string, error) {
 		}
 	}()
 	for _, s := range segs {
-		r, err := openSegment(s.path)
+		r, err := openSegmentCounted(s.path, c)
 		if err != nil {
 			return "", err
 		}

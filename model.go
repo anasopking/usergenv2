@@ -30,7 +30,17 @@ func describeModel(w io.Writer, path string, m *markov.Model) {
 	words, numbers := m.Vocabulary()
 	fmt.Fprintf(w, "  Words        %s%s\n", formatCount(words), mostCommonList(topWords(m, topShown)))
 	fmt.Fprintf(w, "  Numbers      %s%s\n", formatCount(numbers), mostCommonList(m.TopNumbers(topShown)))
+	if shapes := m.Shapes(topShapes); len(shapes) > 0 {
+		var parts []string
+		for _, sh := range shapes {
+			parts = append(parts, fmt.Sprintf("%s %.0f%%", markov.ShapeLabel(sh.Pattern), 100*float64(sh.Count)/float64(s.Names)))
+		}
+		fmt.Fprintf(w, "  Shapes       %s\n", strings.Join(parts, ", "))
+	}
 }
+
+// topShapes is how many of a model's most common shapes describeModel lists.
+const topShapes = 5
 
 // fileLabel names the file a model at path is actually read from, with its
 // size: the old-format file when only that exists.

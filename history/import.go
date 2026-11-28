@@ -22,33 +22,66 @@ const (
 )
 
 // Import remembers every username in r (one per line; blank lines and lines
-// starting with # are skipped), using every CPU core. It is made for very
-// large files: memory use stays small, and each name costs about 2 bytes
-// on disk per kind of fingerprint. It returns how many lines it read.
-func (h *History) Import(r io.Reader) (int64, error) {
-	lines, _, err := h.read(r)
+// starting with # are skipped, and so is everything from an @), using every
+// CPU core. It is made for very large files: memory use stays small, and
+// each name costs about 2 bytes on disk per kind of fingerprint. It returns
+// how many lines it read.
+func (h *History) Import(r io.Reader) (int64, error) { return h.ImportProgress(r, nil) }
+
+// ImportProgress is Import, telling merging, if not nil, how it goes once
+// the names are read and sorted: with how many bytes merging them into the
+// history will read in all, and how many it has read so far. It is called
+// from one goroutine at a time.
+//
+// Only the new names are merged together; the history's big segments are
+// merged with them only once as much again has been added, so adding a
+// small list to a big history takes time for the list, not the history.
+func (h *History) ImportProgress(r io.Reader, merging func(total, done int64)) (int64, error) {
+	lines, added, err := h.read(r)
 	if err != nil {
 		return lines, err
 	}
-	// Workers save many small segments; merge them, with what the history
-	// already held, into one per kind.
+	// Work out how much merging will read, for the progress bar.
+	var total int64
 	for _, k := range Kinds {
-		if err := h.mergeAll(k); err != nil {
+		all, err := h.segments(k)
+		if err != nil {
 			return lines, err
 		}
+		isNew := map[string]bool{}
+		for _, p := range added[k] {
+			isNew[p] = true
+		}
+		var old []segment
+		merged := segment{}
+		for _, s := range all {
+			if isNew[s.path] {
+				merged.count += s.count
+				merged.size += s.size
+			} else {
+				old = append(old, s)
+			}
+		}
+		for n := len(added[k]); n > 1; n = (n + mergeFanIn - 1) / mergeFanIn {
+			total += merged.size // each pass reads them all
+		}
+		if merged.count > 0 {
+			old = append(old, merged)
+			slices.SortFunc(old, func(a, b segment) int { return compare(a.count, b.count) })
+		}
+		total += compactBytes(old)
 	}
-	return lines, nil
-}
+	var c *mergeCounter
+	if merging != nil {
+		var mu sync.Mutex
+		c = &mergeCounter{fn: func(done int64) {
+			mu.Lock()
+			merging(total, min(done, total))
+			mu.Unlock()
+		}}
+		merging(total, 0)
+	}
 
-// AddFrom remembers every username in r, as Import does, but merges only
-// the new names together, leaving the history's big segments as they are:
-// adding a run's edits then costs time for those edits, not for the whole
-// history.
-func (h *History) AddFrom(r io.Reader) error {
-	_, added, err := h.read(r)
-	if err != nil {
-		return err
-	}
 	for _, k := range Kinds {
 		paths := added[k]
 		for len(paths) > 1 {
@@ -63,19 +96,25 @@ func (h *History) AddFrom(r io.Reader) error {
 				for _, p := range group {
 					segs = append(segs, segment{path: p})
 				}
-				path, err := h.mergeTo(k, segs)
+				path, err := h.mergeTo(k, segs, c)
 				if err != nil {
-					return err
+					return lines, err
 				}
 				next = append(next, path)
 			}
 			paths = next
 		}
-		if err := h.compact(k); err != nil {
-			return err
+		if err := h.compact(k, c); err != nil {
+			return lines, err
 		}
 	}
-	return nil
+	return lines, nil
+}
+
+// AddFrom remembers every username in r, as Import does.
+func (h *History) AddFrom(r io.Reader) error {
+	_, err := h.ImportProgress(r, nil)
+	return err
 }
 
 // read saves every username in r as new segments, unmerged, and returns how

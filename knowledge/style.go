@@ -56,6 +56,20 @@ var (
 	}()
 )
 
+var (
+	firstSet = set(firstNames, commonFirstNames)
+	lastSet  = set(commonLastNames, rareLastNames)
+)
+
+// Lexicon reports whether word, in lower case, is one of the first names
+// (lead) or last names this knowledge is made from. First names can come
+// later in names too (amir.helena), so they count as both. Training uses it
+// to split names run together (mariagarcia92) into words.
+func Lexicon(word string) (lead, follow bool) {
+	f := firstSet[word]
+	return f, f || lastSet[word]
+}
+
 // Decoration reports whether word is one people put around a name rather
 // than in it, like its, lil, xx, playz, mom or io.
 func Decoration(word string) bool { return decorations[strings.ToLower(word)] }

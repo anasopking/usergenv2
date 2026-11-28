@@ -293,7 +293,7 @@ func TestMenuSettingsApply(t *testing.T) {
 
 func TestMenuDryRunAndRejected(t *testing.T) {
 	trainedDir(t)
-	writeFile(t, "messy.txt", "ShadowFox\nasdfghjkl\nuser_123\njohn@mail.com\n")
+	writeFile(t, "messy.txt", "ShadowFox\nasdfghjkl\nuser_123\njohn smith\n")
 	got := runMenu(t,
 		"4", "2", "3", "0", // turn on save rejected and dry run
 		"1", "messy.txt",
@@ -311,7 +311,7 @@ func TestMenuDryRunAndRejected(t *testing.T) {
 		t.Error("dry run saved a model")
 	}
 	data, _ := os.ReadFile("rejected_3.txt")
-	if want := "asdfghjkl\tkeyboard or alphabet sequence\nuser_123\tplaceholder or auto-generated\njohn@mail.com\tdisallowed character\n"; string(data) != want {
+	if want := "asdfghjkl\tkeyboard or alphabet sequence\nuser_123\tplaceholder or auto-generated\njohn smith\tdisallowed character\n"; string(data) != want {
 		t.Errorf("rejected_3.txt = %q, want %q", data, want)
 	}
 	if tmp, _ := filepath.Glob(".rejected-*"); len(tmp) != 0 {

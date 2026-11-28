@@ -142,9 +142,11 @@ func TestImport(t *testing.T) {
 		t.Errorf("read %d lines, want %d", lines, n+1)
 	}
 	for _, k := range Kinds {
+		// The new names are merged into one segment; the tiny one from
+		// before stays apart until as much again is added.
 		segs, _ := h.segments(k)
-		if len(segs) != 1 {
-			t.Errorf("%s: %d segments after import, want 1", k, len(segs))
+		if len(segs) > 2 {
+			t.Errorf("%s: %d segments after import, want at most 2", k, len(segs))
 		}
 	}
 	got := seen(t, h, Exact, "user.name0", "user.name299999", "no.newline.at.end", "already.here1", "user.name300000")
@@ -302,5 +304,31 @@ func TestAddFromKeepsBigSegment(t *testing.T) {
 	found, err := h.Find(Exact, keys, nil)
 	if err != nil || len(found) != 1 || found[0] != Key(Hash(Exact, "new.name3")) {
 		t.Errorf("Find = %v, %v", found, err)
+	}
+}
+
+// ImportProgress reports how merging goes, ending at its total.
+func TestImportProgress(t *testing.T) {
+	h := open(t)
+	var in strings.Builder
+	for i := range 2_000_000 { // several runs per worker, so merging has work
+		fmt.Fprintf(&in, "user.name%d\n", i)
+	}
+	var calls, last, total int64
+	_, err := h.ImportProgress(strings.NewReader(in.String()), func(t0, done int64) {
+		calls++
+		if done < last {
+			t.Errorf("progress went back from %d to %d", last, done)
+		}
+		last, total = done, t0
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls < 2 || total <= 0 {
+		t.Fatalf("%d calls, total %d", calls, total)
+	}
+	if last != total {
+		t.Errorf("ended at %d of %d", last, total)
 	}
 }

@@ -20,13 +20,15 @@ import (
 //	words:   count, then (length, bytes, count) each
 //	numbers: same as words
 //	leads:   same as words (from version 3)
+//	shapes:  same as words (from version 4)
 //	seen:    count, then 8 little-endian bytes each
 //
-// Version 2 lacked leads; such models load without word positions. Version 1
-// models were JSON holding every learned name; Load converts them.
+// Version 2 lacked leads; such models load without word positions. Version 3
+// lacked shapes; such models load with none, and learn them from then on.
+// Version 1 models were JSON holding every learned name; Load converts them.
 const (
 	magic         = "USERGEN\x00"
-	formatVersion = 3
+	formatVersion = 4
 
 	maxStringLen = 1 << 16 // longest key a valid file can contain
 	maxPrealloc  = 1 << 20 // map capacity to trust from a file's counts
@@ -56,7 +58,7 @@ func (m *Model) Save(path string) (err error) {
 	if m.positionless {
 		leads = nil // still without positions when loaded again
 	}
-	for _, counts := range []map[string]uint32{m.grams, m.words, m.numbers, leads} {
+	for _, counts := range []map[string]uint32{m.grams, m.words, m.numbers, leads, m.shapes} {
 		w.uvarint(uint64(len(counts)))
 		for k, c := range counts {
 			w.uvarint(uint64(len(k)))
@@ -131,7 +133,7 @@ func load(r *bufio.Reader) (*Model, error) {
 		}
 		hdr[i] = v
 	}
-	if hdr[0] != 2 && hdr[0] != formatVersion {
+	if hdr[0] < 2 || hdr[0] > formatVersion {
 		return nil, fmt.Errorf("unsupported version %d", hdr[0])
 	}
 	if hdr[1] < 1 || hdr[1] > MaxOrder {
@@ -143,6 +145,9 @@ func load(r *bufio.Reader) (*Model, error) {
 	counted := []*map[string]uint32{&m.grams, &m.words, &m.numbers}
 	if hdr[0] >= 3 {
 		counted = append(counted, &m.leads)
+	}
+	if hdr[0] >= 4 {
+		counted = append(counted, &m.shapes)
 	}
 	for i, dst := range counted {
 		counts, err := readCounts(r)

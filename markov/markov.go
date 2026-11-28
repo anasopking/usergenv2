@@ -63,7 +63,13 @@ type tally struct {
 	words   map[string]uint32 // lowercased words of 2+ letters
 	leads   map[string]uint32 // how often each word was a name's first word
 	numbers map[string]uint32 // digit runs
+	shapes  map[string]uint32 // how names are built (see ShapeOf)
 	stats   Stats
+
+	// joined counts the lowercase words that make up a name's only word
+	// ("mariagarcia" in mariagarcia92), for LearnFrom to split into words
+	// once it has seen them all. It is not saved.
+	joined map[string]uint32
 }
 
 // Stats summarises the usernames a model has learned.
@@ -92,6 +98,8 @@ func newTally() tally {
 		words:   make(map[string]uint32),
 		leads:   make(map[string]uint32),
 		numbers: make(map[string]uint32),
+		shapes:  make(map[string]uint32),
+		joined:  make(map[string]uint32),
 	}
 }
 
@@ -114,13 +122,14 @@ func (m *Model) KnowsHash(h uint64) bool { return m.seen.has(h) }
 // the model if name fails Check, and false if the name (case-insensitively)
 // was already learned, so re-training on the same list does not skew counts.
 func (m *Model) Learn(name string) (bool, error) {
+	name = UserPart(name)
 	if err := Check(name); err != nil {
 		return false, err
 	}
 	if !m.seen.add(FoldHash(name)) {
 		return false, nil
 	}
-	m.tally.add(m.order, name, nil)
+	m.tally.add(m.order, name, nil, m.knower(nil), false)
 	m.table.Store(nil)
 	return true, nil
 }
@@ -142,10 +151,39 @@ func (r LearnResult) RejectedTotal() int {
 }
 
 // LearnFrom learns every username in r (see ScanNames). It checks and
-// deduplicates names in input order, so the result is the same as calling
-// Learn on each, and counts their patterns on all CPU cores. If onRejected is
-// non-nil it is called with every garbage username and the reason.
+// deduplicates names in input order, and counts their patterns on all CPU
+// cores. If onRejected is non-nil it is called with every garbage username
+// and the reason.
 func (m *Model) LearnFrom(r io.Reader, onRejected func(name, reason string)) (LearnResult, error) {
+	return m.LearnFromWith(r, LearnOptions{OnRejected: onRejected})
+}
+
+// LearnOptions controls LearnFromWith.
+type LearnOptions struct {
+	// OnRejected, if non-nil, is called with every garbage username and the
+	// reason it was skipped.
+	OnRejected func(name, reason string)
+
+	// Lexicon, if non-nil, tells known names, so names run together
+	// (mariagarcia92) can be split into words, and counted as two in their
+	// Shape.
+	Lexicon Lexicon
+
+	// Discover learns the words in names that run them together, once all
+	// are read (see LearnFromWith). It suits lists of real usernames; lists
+	// made from patterns that cut names short would teach the pieces.
+	Discover bool
+}
+
+// LearnFromWith is LearnFrom with more options. With Discover, besides
+// what each name shows, it learns words from names that run them together,
+// as Learn can't: once every name is read, it splits each run-together word
+// into two it knows (from the Lexicon, or learned), learns new words that
+// come after a known first name or before a known last name in at least
+// two different names, and words that make up a whole name in at least
+// three, over a few passes, each using what the last learned.
+func (m *Model) LearnFromWith(r io.Reader, opts LearnOptions) (LearnResult, error) {
+	know := m.knower(opts.Lexicon)
 	workers := runtime.GOMAXPROCS(0)
 	batches := make(chan []string, workers)
 	tallies := make(chan tally, workers)
@@ -155,7 +193,7 @@ func (m *Model) LearnFrom(r io.Reader, onRejected func(name, reason string)) (Le
 			var offs []int
 			for batch := range batches {
 				for _, name := range batch {
-					offs = t.add(m.order, name, offs)
+					offs = t.add(m.order, name, offs, know, opts.Discover)
 				}
 			}
 			tallies <- t
@@ -165,11 +203,12 @@ func (m *Model) LearnFrom(r io.Reader, onRejected func(name, reason string)) (Le
 	res := LearnResult{Rejected: map[string]int{}}
 	batch := make([]string, 0, batchSize)
 	err := ScanNames(r, func(name string) {
+		name = UserPart(name) // john.smith@hotmail.com is learned as john.smith
 		if err := Check(name); err != nil {
 			reason := err.(*GarbageError).Reason
 			res.Rejected[reason]++
-			if onRejected != nil {
-				onRejected(name, reason)
+			if opts.OnRejected != nil {
+				opts.OnRejected(name, reason)
 			}
 			return
 		}
@@ -188,10 +227,18 @@ func (m *Model) LearnFrom(r io.Reader, onRejected func(name, reason string)) (Le
 	}
 	close(batches)
 
+	// Merge only once every worker is done: they look words up in m.
+	done := make([]tally, 0, workers)
 	for range workers {
-		t := <-tallies
-		m.tally.merge(&t)
+		done = append(done, <-tallies)
 	}
+	for i := range done {
+		m.tally.merge(&done[i])
+	}
+	if opts.Discover {
+		m.discover(know)
+	}
+	m.joined = make(map[string]uint32)
 	m.table.Store(nil)
 	return res, err
 }
@@ -222,7 +269,7 @@ func ScanNames(r io.Reader, fn func(string)) error {
 // add counts name's patterns, words and numbers. offs is scratch space that
 // add returns for reuse. Map keys are substrings of one padded string, so
 // counting a pattern the tally has already seen allocates nothing.
-func (t *tally) add(order int, name string, offs []int) []int {
+func (t *tally) add(order int, name string, offs []int, know Lexicon, collect bool) []int {
 	padded := strings.Repeat(string(rune(startRune)), order) + name + string(rune(endRune))
 	offs = offs[:0]
 	for i := range padded {
@@ -269,6 +316,20 @@ func (t *tally) add(order int, name string, offs []int) []int {
 			t.numbers[seg.Text]++
 		}
 	}
+	if wordCount == 1 && collect {
+		// The name's only word may be several run together: kept for
+		// LearnFrom to split once it has seen every name.
+		for i, seg := range segs {
+			if seg.Kind == Word && len(seg.Text) >= minJoined && isLowerASCII(seg.Text) && !leetNeighbour(segs, i) {
+				if _, ok := t.joined[seg.Text]; ok || len(t.joined) < maxJoined {
+					t.joined[seg.Text]++
+				}
+			}
+		}
+	}
+	if shape := shapeOf(segs, wordCount, know); shape != "" {
+		t.shapes[shape]++
+	}
 
 	n := utf8.RuneCountInString(name)
 	if t.stats.Names == 0 || n < t.stats.MinLen {
@@ -307,6 +368,8 @@ func (t *tally) merge(o *tally) {
 	mergeCounts(&t.words, o.words)
 	mergeCounts(&t.leads, o.leads)
 	mergeCounts(&t.numbers, o.numbers)
+	mergeCounts(&t.shapes, o.shapes)
+	mergeCounts(&t.joined, o.joined)
 	if o.stats.Names == 0 {
 		return
 	}

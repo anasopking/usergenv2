@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/anaassss/Project/history"
 )
@@ -42,45 +43,61 @@ func importHistory(dir string, paths []string, bar io.Writer) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var total int64
-	for _, src := range srcs {
-		if src.size < 0 {
-			total = -1
-			break
-		}
-		total += src.size
-	}
 	h, err := history.Open(dir)
 	if err != nil {
 		return "", err
 	}
-	p := startProgress(bar, "Reading", total)
+	start := time.Now()
 	var lines int64
-	err = func() error {
-		for _, src := range srcs {
-			r, err := src.open()
-			if err != nil {
-				return err
-			}
-			n, err := h.Import(p.reader(r, 1))
-			r.Close()
-			lines += n
-			if err != nil {
-				return fmt.Errorf("importing %s: %w", src.name, err)
-			}
+	for _, src := range srcs {
+		n, err := importSource(h, src, bar)
+		lines += n
+		if err != nil {
+			return "", fmt.Errorf("importing %s: %w", src.name, err)
 		}
-		return nil
-	}()
-	elapsed := p.end(err == nil)
-	if err != nil {
-		return "", err
 	}
 	stats, err := h.Stats()
 	if err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("Added %s usernames to the history in %s. It now remembers %s usernames in %s.",
-		formatCount(int(lines)), formatDuration(elapsed), formatCount(int(stats.Names)), formatBytes(stats.Bytes)), nil
+		formatCount(int(lines)), formatDuration(time.Since(start)), formatCount(int(stats.Names)), formatBytes(stats.Bytes)), nil
+}
+
+// importSource adds the usernames in src to h, with a bar for reading them
+// and one for merging them into the history, which for a big file takes as
+// long again.
+func importSource(h *history.History, src source, bar io.Writer) (int64, error) {
+	r, err := src.open()
+	if err != nil {
+		return 0, err
+	}
+	defer r.Close()
+	p := startProgress(bar, "Reading", src.size)
+	var m *progress
+	read := false
+	n, err := h.ImportProgress(p.reader(r, 1), func(total, done int64) {
+		if !read { // reading is done: merging starts
+			read = true
+			p.end(true)
+			if total > 0 {
+				if bar != nil {
+					fmt.Fprintln(bar, "Saving them into the history. For a big file this takes a while; please leave it running.")
+				}
+				m = startProgress(bar, "Merging", total)
+			}
+		}
+		if m != nil {
+			m.done.Store(done)
+		}
+	})
+	switch {
+	case !read:
+		p.end(err == nil)
+	case m != nil:
+		m.end(err == nil)
+	}
+	return n, err
 }
 
 // describeHistory prints what the history at dir holds.

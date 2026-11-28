@@ -86,7 +86,7 @@ func TestCheckKeepsRealUsernames(t *testing.T) {
 func TestGenerateNeverReturnsGarbage(t *testing.T) {
 	m := trained(t, 3)
 	for _, name := range []string{"Zed4444Zed", "Bob_12_34", "Mxyzptlk"} {
-		m.tally.add(m.order, name, nil) // bypass Check to give the chain garbage-prone patterns
+		m.tally.add(m.order, name, nil, nil, false) // bypass Check to give the chain garbage-prone patterns
 	}
 	m.table.Store(nil)
 	names, err := m.Generate(rng(), 300, GenerateOptions{MinLen: 1, MaxLen: 40, Temperature: 3, Order: 1})

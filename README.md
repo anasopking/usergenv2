@@ -51,7 +51,7 @@ too plain to keep); `xXShadowXx` became `shadow`, too short for 8-14.
 
 1. **Training** learns from a file of usernames (one per line) into your own
    knowledge, saved in `usergen.model`. Each run adds to it rather than
-   starting over.
+   starting over (see [How training learns](#how-training-learns)).
 2. **Edit** asks, in order: the shortest and longest length; which
    knowledge (own, Claude's, or both); and how many usernames you want, like
    `100M`, `1.5M`, `250k`, `5000` or `max`. Then it asks for the file, makes
@@ -283,10 +283,42 @@ every core. Editing splits the input across every core and writes results in
 input order. For a given seed and knowledge, the output is identical on
 every run.
 
+## How training learns
+
+Training reads every username (an email address counts as the part before
+the `@`), skips junk and names it learned before, and learns:
+
+- **Letter patterns**: which letter follows each 3, so it can write names
+  the way the list spells them.
+- **Words**, and whether each starts names (`maria`) or comes later
+  (`garcia`). Names that show their words (`maria.garcia`, `MariaGarcia`)
+  teach them directly. Names that run them together (`mariagarcia92`) are
+  split once the whole file is read, using the 7,400 names Claude knows
+  and every word learned so far:
+  - into two known words, the first one that starts names and the second
+    one that comes later: `maria` + `garcia`, never `mariag` + `arcia`. A
+    known name is never cut (`christina`, not `chris` + `tina`);
+  - a new word after a known first name (`hollis` in `kevinhollis`), or
+    before a known last name, once it comes next to two different ones,
+    so one odd name teaches nothing. An initial and a known word
+    (`efarrell`) is not a new word;
+  - a word that makes up a whole name in three or more names (`dariwex`
+    in `dariwex07`, `dariwex96`, `dariwex2004`).
+
+  Each pass uses what the last learned, so `hollis`, once learned, splits
+  `lucashollis` too.
+- **Numbers** people put in names.
+- **Shapes**: how often names are built each way, like `name.name12` or
+  `namename1999`. 3 - Knowledge info lists the most common:
+
+```
+  Shapes       name.name 25%, namename 9%, name123 8%, name1234 8%, name 8%
+```
+
 ## How it edits
 
 Each username is split into words, numbers and separators
-(`xXSniperXx` → `x` `X` `Sniper` `Xx`), then edited four ways:
+(`xXSniperXx` → `x` `X` `Sniper` `Xx`), then edited five ways:
 
 | Edit | Example |
 |------|---------|
@@ -294,6 +326,7 @@ Each username is split into words, numbers and separators
 | keep the leading words and let the model write the rest | `kevin.hollis` → `kevin.lorenzo` |
 | let the model add up to 4 characters to the end | `maria.garcia92` → `maria.garcia928` |
 | drop a number | `samforest2004` → `samforest` |
+| rebuild it in a shape the knowledge learned, as often as it saw each | `mariagarcia92` → `maria.garcia92`, `maria_garcia1994` |
 
 When the model writes characters, it only continues from patterns it has
 actually seen, and never guesses from less context. Every new word it writes

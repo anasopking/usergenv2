@@ -355,7 +355,7 @@ func Model() *markov.Model {
 		if err != nil {
 			panic(err)
 		}
-		if _, err := m.LearnFrom(&buf, nil); err != nil {
+		if _, err := m.LearnFromWith(&buf, markov.LearnOptions{Lexicon: Lexicon}); err != nil {
 			panic(err)
 		}
 		model = m

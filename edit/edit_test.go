@@ -361,10 +361,20 @@ func TestEditSplitsJoinedNames(t *testing.T) {
 			t.Errorf("splitJoined split %q into %v", name, segs)
 		}
 	}
-	// Edits of a joined name swap one part and stay joined.
+	// Edits of a joined name swap one part and stay joined, except those
+	// rebuilt in a shape the model learned (shadowbyte_12, from names like
+	// EagleEye_21), which keep its words as they are.
+	letters := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if r >= 'a' && r <= 'z' {
+				return r
+			}
+			return -1
+		}, s)
+	}
 	for _, ed := range e.Edit(rng(), "shadowbyte2004", nil) {
-		if strings.ContainsAny(ed, "._-") || ed != strings.ToLower(ed) {
-			t.Errorf("edit %q of shadowbyte2004 isn't joined lowercase", ed)
+		if ed != strings.ToLower(ed) || strings.ContainsAny(ed, "._-") && letters(ed) != "shadowbyte" {
+			t.Errorf("edit %q of shadowbyte2004 isn't joined lowercase or the same words reshaped", ed)
 		}
 	}
 	// A leading affix is kept while the name after it is swapped.
@@ -507,5 +517,33 @@ func TestSet(t *testing.T) {
 		if n := len(s.full) + 1; n > 12 {
 			t.Errorf("size %d: %d tables, want few", size, n)
 		}
+	}
+}
+
+// A run-together name is rebuilt in the shapes the model learned, in
+// proportion to how often it saw them.
+func TestEditReshapes(t *testing.T) {
+	m, _ := markov.New(3)
+	var in strings.Builder
+	first := []string{"maria", "kevin", "anna", "lucas", "emma", "noah", "sofia", "liam", "mia", "ethan"}
+	last := []string{"garcia", "hollis", "smith", "brook", "lopez", "mills", "stone", "reyes", "walsh", "young"}
+	for i, f := range first {
+		for j, l := range last {
+			fmt.Fprintf(&in, "%s.%s%02d\n", f, l, i*10+j) // w.w2: the list's style
+		}
+	}
+	if _, err := m.LearnFrom(strings.NewReader(in.String()), nil); err != nil {
+		t.Fatal(err)
+	}
+	e, err := New([]*markov.Model{m}, Options{Max: 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reshaped := false
+	for _, ed := range e.Edit(rand.New(rand.NewPCG(1, 2)), "mariagarcia92", nil) {
+		reshaped = reshaped || strings.HasPrefix(ed, "maria.garcia")
+	}
+	if !reshaped {
+		t.Error("mariagarcia92 never rebuilt as maria.garcia + 2 digits, the only shape learned")
 	}
 }

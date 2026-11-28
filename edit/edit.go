@@ -122,7 +122,22 @@ type source struct {
 	// byShape groups numbers by numberShape, so a number is swapped for one
 	// like it: a year for a year, 4137 for another random 4-digit number.
 	byShape map[int][]string
+
+	// shapes are the ways the model's names are built (markov.Shape),
+	// grouped by their word slots ("ww" for two words, "iw" for an initial
+	// and a word), most common first, to rebuild a name in.
+	shapes map[string][]shapeChoice
 }
+
+// shapeChoice is a shape and its weight, for picking shapes in proportion
+// to how often the model saw them.
+type shapeChoice struct {
+	pattern string
+	cum     uint64 // the weights of this and the ones before it
+}
+
+// maxShapes is how many of a model's most common shapes are used.
+const maxShapes = 64
 
 // numberShape is a number's length, and whether it looks like a year.
 func numberShape(n string) int {
@@ -180,7 +195,98 @@ func newSource(m *markov.Model) source {
 			src.tails[c] = append(src.tails[c], w)
 		}
 	}
+	src.shapes = map[string][]shapeChoice{}
+	for _, sh := range m.Shapes(maxShapes) {
+		slots := shapeSlots(sh.Pattern)
+		list := src.shapes[slots]
+		var cum uint64
+		if len(list) > 0 {
+			cum = list[len(list)-1].cum
+		}
+		src.shapes[slots] = append(list, shapeChoice{sh.Pattern, cum + uint64(sh.Count)})
+	}
 	return src
+}
+
+// shapeSlots is a shape's word slots in order: w for a word, i for an
+// initial.
+func shapeSlots(pattern string) string {
+	var b strings.Builder
+	for i := range len(pattern) {
+		if c := pattern[i]; c == 'w' || c == 'i' {
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+// pickShape picks one of shapes in proportion to its weight.
+func pickShape(rng *rand.Rand, shapes []shapeChoice) string {
+	x := rng.Uint64N(shapes[len(shapes)-1].cum)
+	for _, sh := range shapes {
+		if x < sh.cum {
+			return sh.pattern
+		}
+	}
+	return shapes[len(shapes)-1].pattern
+}
+
+// numberToken is how a shape writes a number: Y for a year, else its
+// length, as markov.Shape does.
+func numberToken(n string) byte {
+	if numberShape(n) < 0 {
+		return 'Y'
+	}
+	return byte('0' + min(len(n), 9))
+}
+
+// tokenExample is a number a shape's number token stands for, for
+// numberLike to make one like it.
+func tokenExample(t byte) string {
+	if t == 'Y' {
+		return "1999"
+	}
+	return "1" + strings.Repeat("0", int(t-'1'))
+}
+
+// reshape builds a username from the words of segs, in order and as they
+// are written, laid out as pattern says: its separators, and its numbers,
+// which are segs' own where one is like the number asked for, else ones
+// src learned. pattern must have a slot for each word.
+func reshape(rng *rand.Rand, src source, segs []markov.Segment, pattern string) string {
+	var words, numbers []string
+	for _, seg := range segs {
+		switch seg.Kind {
+		case markov.Word:
+			words = append(words, seg.Text)
+		case markov.Number:
+			numbers = append(numbers, seg.Text)
+		}
+	}
+	var b strings.Builder
+	w := 0
+	for i := range len(pattern) {
+		switch c := pattern[i]; {
+		case c == 'w' || c == 'i':
+			b.WriteString(words[w])
+			w++
+		case c == 'Y' || c >= '1' && c <= '9':
+			n := ""
+			for k, num := range numbers {
+				if numberToken(num) == c {
+					n, numbers = num, slices.Delete(numbers, k, k+1)
+					break
+				}
+			}
+			if n == "" {
+				n = src.numberLike(rng, tokenExample(c))
+			}
+			b.WriteString(n)
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
 
 // class is 0 for initials (words of 1-2 letters) and 1 for longer words.
@@ -533,6 +639,20 @@ func (e *Editor) Edit(rng *rand.Rand, name string, dst []string) []string {
 		return src.words[c]
 	}
 
+	// The name's word slots, to rebuild it in a learned shape with as many.
+	var slotBuf [16]byte
+	slotBytes := slotBuf[:0]
+	for _, seg := range segs {
+		if seg.Kind == markov.Word {
+			if utf8.RuneCountInString(seg.Text) <= 2 {
+				slotBytes = append(slotBytes, 'i')
+			} else {
+				slotBytes = append(slotBytes, 'w')
+			}
+		}
+	}
+	slots := string(slotBytes)
+
 	sources := e.fitting(segs)
 	if e.all {
 		sources = e.sources
@@ -564,6 +684,9 @@ func (e *Editor) Edit(rng *rand.Rand, name string, dst []string) []string {
 				}
 				write(src, name)
 			}
+			for _, sh := range src.shapes[slots] {
+				add(reshape(rng, src, segs, sh.pattern))
+			}
 		}
 		return dst
 	}
@@ -571,7 +694,7 @@ func (e *Editor) Edit(rng *rand.Rand, name string, dst []string) []string {
 	tries := e.opts.Max * attemptsPerEdit * len(sources)
 	for try := 0; len(dst)-start < e.opts.Max && try < tries; try++ {
 		src := sources[try%len(sources)]
-		switch try / len(sources) % 4 {
+		switch try / len(sources) % 5 {
 		case 0, 2: // swap
 			if len(swappable) == 0 {
 				continue
@@ -592,6 +715,10 @@ func (e *Editor) Edit(rng *rand.Rand, name string, dst []string) []string {
 			}
 		case 3: // extend
 			write(src, name)
+		case 4: // rebuild in a shape the model learned
+			if shapes := src.shapes[slots]; len(shapes) > 0 {
+				add(reshape(rng, src, segs, pickShape(rng, shapes)))
+			}
 		}
 	}
 	return dst

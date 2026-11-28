@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/anaassss/Project/knowledge"
 	"github.com/anaassss/Project/markov"
 )
 
@@ -108,7 +109,7 @@ func trainSources(m *markov.Model, srcs []source, save string, onRejected func(n
 			if err != nil {
 				return err
 			}
-			got, err := m.LearnFrom(p.reader(r, 1), onRejected)
+			got, err := m.LearnFromWith(p.reader(r, 1), markov.LearnOptions{OnRejected: onRejected, Lexicon: knowledge.Lexicon, Discover: true})
 			r.Close()
 			res.Added += got.Added
 			res.Known += got.Known

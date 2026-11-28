@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // A segment file is the magic string followed by blocks of up to blockLen
@@ -261,12 +262,19 @@ type segmentReader struct {
 	i    int
 }
 
-func openSegment(path string) (*segmentReader, error) {
+func openSegment(path string) (*segmentReader, error) { return openSegmentCounted(path, nil) }
+
+// openSegmentCounted is openSegment, counting every byte read in c.
+func openSegmentCounted(path string, c *mergeCounter) (*segmentReader, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	r := &segmentReader{f: f, r: bufio.NewReaderSize(f, 1<<20)}
+	var src io.Reader = f
+	if c != nil {
+		src = countedReader{f, c}
+	}
+	r := &segmentReader{f: f, r: bufio.NewReaderSize(src, 1<<20)}
 	magic := make([]byte, len(segmentMagic))
 	if _, err := io.ReadFull(r.r, magic); err != nil || string(magic) != segmentMagic {
 		f.Close()
@@ -276,6 +284,25 @@ func openSegment(path string) (*segmentReader, error) {
 }
 
 func (r *segmentReader) close() { r.f.Close() }
+
+// mergeCounter counts the bytes merges read, for a progress bar.
+type mergeCounter struct {
+	read atomic.Int64
+	fn   func(read int64)
+}
+
+type countedReader struct {
+	r io.Reader
+	c *mergeCounter
+}
+
+func (c countedReader) Read(b []byte) (int, error) {
+	n, err := c.r.Read(b)
+	if done := c.c.read.Add(int64(n)); c.c.fn != nil {
+		c.c.fn(done)
+	}
+	return n, err
+}
 
 // nextHeader reads the next block's header, returning io.EOF after the
 // last block. Its payload must then be read with payload or skip.
