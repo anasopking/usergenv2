@@ -165,11 +165,11 @@ func generateFrom(models []*markov.Model, count int, opts markov.GenerateOptions
 	var names []string
 	seen := map[uint64]bool{}
 	for i, m := range models {
-		n := count / len(models)
-		if i < count%len(models) {
-			n++
-		}
-		if n == 0 {
+		// Each model makes its share of what is still missing, so a later one
+		// makes up for an earlier one that ran short.
+		left := len(models) - i
+		n := (count - len(names) + left - 1) / left
+		if n <= 0 {
 			continue
 		}
 		o := opts

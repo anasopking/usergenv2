@@ -460,3 +460,20 @@ func TestLoadSettings(t *testing.T) {
 	writeFile(t, settingsFile, "not json")
 	mustContain(t, runMenu(t, "0"), "using default settings")
 }
+
+// With both knowledges, a later one makes up for an earlier one that runs
+// short, rather than each stopping at its half.
+func TestGenerateFromFillsShortfall(t *testing.T) {
+	own, _ := markov.New(3)
+	for _, n := range []string{"ShadowWolf", "DarkWolf", "NightWolf", "IronWolf", "ShadowFox"} {
+		own.Learn(n)
+	}
+	got, err := generateFrom([]*markov.Model{own, knowledge.Model()}, 40,
+		markov.GenerateOptions{MinLen: 4, MaxLen: 16, Temperature: 1}, true, 7, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 40 {
+		t.Errorf("got %d usernames, want 40", len(got))
+	}
+}

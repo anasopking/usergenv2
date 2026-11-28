@@ -321,7 +321,7 @@ func (s *session) change(o option) error {
 	s.cfg = next
 	if orderChanged {
 		if m, err := s.loadQuiet(); err == nil && m != nil && m.Order() != s.cfg.Order {
-			fmt.Fprintf(s.out, "Note: the current model uses a context length of %d. The new length applies after Clear all knowledge.\n", m.Order())
+			fmt.Fprintf(s.out, "Note: the current model uses a context length of %d. The new length applies after 6 - Clear own knowledge.\n", m.Order())
 		}
 	}
 	return nil

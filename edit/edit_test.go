@@ -435,3 +435,19 @@ func TestEditUnique(t *testing.T) {
 		}
 	}
 }
+
+// The undecorated name and dropped numbers are edits too, so they count
+// toward Max.
+func TestEditNeverExceedsMax(t *testing.T) {
+	e, err := New([]*markov.Model{knowledge.Model()}, Options{Max: 1, Unique: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"its.Kevin12_hollis34", "kevin12.hollis34", "xXKevin.Hollis99Xx"} {
+		for seed := range uint64(20) {
+			if got := e.Edit(rand.New(rand.NewPCG(seed, 1)), name, nil); len(got) > 1 {
+				t.Fatalf("%s: %d edits with Max 1: %v", name, len(got), got)
+			}
+		}
+	}
+}

@@ -358,6 +358,9 @@ func (e *Editor) Edit(rng *rand.Rand, name string, dst []string) []string {
 	var seen hashSet
 	seen.add(markov.FoldHash(name))
 	add := func(cand string) {
+		if e.opts.Max > 0 && len(dst)-start >= e.opts.Max {
+			return // the undecorated name and dropped numbers count toward Max too
+		}
 		if n := utf8.RuneCountInString(cand); n < e.opts.MinLen || n > e.opts.MaxLen {
 			return
 		}
