@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/anaassss/Project/knowledge"
@@ -122,26 +121,6 @@ func ownOrNil(path string) (*markov.Model, error) {
 		return nil, nil
 	}
 	return m, err
-}
-
-// parseEdits reads edits per username: a number from 1 to maxEditsPerName,
-// or "max" for every edit the knowledge allows, returned as 0.
-func parseEdits(s string) (int, error) {
-	if strings.EqualFold(s, "max") {
-		return 0, nil
-	}
-	n, err := strconv.Atoi(strings.ReplaceAll(s, ",", ""))
-	if err != nil || n < 1 || n > maxEditsPerName {
-		return 0, fmt.Errorf("enter a number from 1 to %d, or max", maxEditsPerName)
-	}
-	return n, nil
-}
-
-func editsLabel(n int) string {
-	if n == 0 {
-		return "max"
-	}
-	return strconv.Itoa(n)
 }
 
 // describeClaude prints what Claude's built-in knowledge contains.

@@ -36,9 +36,9 @@ Which knowledge?
   2 - Claude
   3 - Both
 Choose 1-3 [3]: 2
-Edits per username (1-1000, or max) [10]: 4
+How many usernames do you want (like 100M, 1.5M, 250k, or max) [1M]: 20
 File: mine.txt
-Editing  [██████████████████████████████] 100%
+Editing  [██████████████████████████████] 100%  20 of 20
 Saved 20 edited usernames (8-14 characters) to edited_20.txt in 54ms
 ```
 
@@ -53,10 +53,11 @@ too plain to keep); `xXShadowXx` became `shadow`, too short for 8-14.
    knowledge, saved in `usergen.model`. Each run adds to it rather than
    starting over.
 2. **Edit** asks, in order: the shortest and longest length; which
-   knowledge (own, Claude's, or both); and how many edits per username, as a
-   number or `max`. Then it asks for the file, edits every username in it,
-   and saves the edits to `edited_<count>.txt`. Pressing Enter keeps the
-   answer in brackets, which is always your last one.
+   knowledge (own, Claude's, or both); and how many usernames you want, like
+   `100M`, `1.5M`, `250k`, `5000` or `max`. Then it asks for the file, makes
+   that many from the usernames in it, and saves them to
+   `edited_<count>.txt`. Pressing Enter keeps the answer in brackets, which
+   is always your last one (see [How many](#how-many)).
 3. **Knowledge info** shows what both knowledges contain.
 4. **Settings** changes how the other options work (below).
 5. **Clear own knowledge** deletes your own knowledge after you type `yes`.
@@ -64,10 +65,36 @@ too plain to keep); `xXShadowXx` became `shadow`, too short for 8-14.
 6. **History** shows how many usernames have been given out, adds a list
    you already have to it, or clears it (see [History](#history)).
 
+## How many
+
+Edit makes exactly as many usernames as you ask for, using every username
+in the list. Each gets an equal share: for 100M from a list of 1M, 100
+each. Some can't make their share (a name the knowledge knows little
+about), so the others make up for them, in rounds asking each for four
+times as many, then for every edit the knowledge allows:
+
+```
+Editing  [█████████████████████░░░░░░░░░]  73%  14,633,610 of 20,000,000
+14,633,610 of 20,000,000 made so far. 5,366,390 more to make, so asking each username that has more for up to 80 edits.
+Editing  [██████████████████████████████] 100%  20,000,000 of 20,000,000
+Saved 20,000,000 edited usernames (3-24 characters) to edited_20000000.txt in 10.8s
+```
+
+The bar counts usernames actually made. With the [history](#history)
+holding usernames, each round's bar counts its edits, the history check
+gets a bar of its own, and a line says how many were new.
+
+If the knowledge can't make that many from the list, Edit makes all it can
+and says so:
+
+```
+Made 19,993,706 of the 20,000,000 asked for: that is every new edit (3-24 characters) the knowledge can make from this list. ...
+```
+
 `max` makes every edit the knowledge allows: every learned word or number
-swapped into every part of the name, plus whatever the model can write. That
-is often hundreds per username, so a large file can produce a very large
-result.
+swapped into every part of each name, plus whatever the model can write.
+
+Making 100M takes about 1.2 GB of memory, to keep every username distinct.
 
 ## Claude knowledge
 
@@ -176,7 +203,7 @@ Settings (saved in usergen.settings.json)
     2  Save rejected usernames to a file              off
     3  Dry run: learn nothing, just report            off
   Edit
-    4  Edits per username (1-1000, or max)            10
+    4  How many usernames (like 100M, or max)         1M
     5  Shortest length (3-24)                         3
     6  Longest length (3-24)                          24
     7  Knowledge (own, claude or both)                both
@@ -209,8 +236,8 @@ Measured on a 4-core machine; more cores are faster.
 | Task | Input | Time |
 |------|-------|------|
 | Training | 2,000,000 lines | 2.0 s |
-| Edit, Claude knowledge | 1,000,000 email-style usernames → 7.9M edits | 5.1 s |
-| Edit, both | 1,000,000 email-style usernames → 7.9M edits | 5.5 s |
+| Edit, Claude knowledge | 1,000,000 email-style usernames → 20M | 11 s |
+| Edit, Claude knowledge | 3,000,000 email-style usernames → 100M | 81 s |
 | Checking edits against the history | 1,000,000 edits, history of 100 million | 0.3 s |
 | Adding a list to the history | 100,000,000 usernames | 15 s |
 
@@ -296,9 +323,10 @@ terminal.
 ```sh
 ./usergen train names.txt more.txt          # own knowledge; or - for stdin
 ./usergen train -dry-run -show-rejected names.txt
-./usergen edit mine.txt                     # both knowledges, 10 edits each
-./usergen edit -knowledge claude -edits max mine.txt
-./usergen edit -min 8 -max 12 -edits 5 -seed 42 mine.txt
+./usergen edit mine.txt                     # both knowledges, 1 million usernames
+./usergen edit -n 100M mine.txt             # 100 million usernames
+./usergen edit -knowledge claude -n max mine.txt
+./usergen edit -min 8 -max 12 -n 5000 -seed 42 mine.txt
 ./usergen edit -unique=false mine.txt       # any style, decorations kept
 ./usergen stats                             # your own knowledge
 ./usergen history import given.txt          # remember usernames given before
@@ -313,7 +341,7 @@ terminal.
 | `-show-rejected` | train | print each garbage username skipped and why |
 | `-dry-run` | train | report what would be learned without saving |
 | `-knowledge` | edit | `own`, `claude` or `both` (default `both`; without own knowledge, both uses Claude's) |
-| `-edits` | edit | most edits per username, or `max` (default 10) |
+| `-n` | edit | how many usernames to make, like `100M`, `1.5M`, `250k`, or `max` (default `1M`) |
 | `-min`, `-max` | edit | shortest and longest edit in characters (default 3-24) |
 | `-seed` | edit | fixed seed for repeatable output (0 = random) |
 | `-allow-known` | edit | allow names the knowledge learned from |

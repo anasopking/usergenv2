@@ -64,6 +64,37 @@ func Hash(kind Kind, name string) uint64 {
 // key is the part of a hash the history stores.
 func key(h uint64) uint64 { return h >> (64 - keyBits) }
 
+// Key is the part of a hash (from Hash) that the history stores and Find
+// looks for.
+func Key(h uint64) uint64 { return key(h) }
+
+// Find returns which of keys (from Key, sorted and without repeats) kind's
+// history holds, sorted. It reads the history once; progress, if non-nil,
+// is called with the bytes read so far.
+func (h *History) Find(kind Kind, keys []uint64, progress func(read int64)) ([]uint64, error) {
+	found, err := h.contains(kind, keys, progress)
+	if err != nil {
+		return nil, err
+	}
+	var out []uint64
+	for i, ok := range found {
+		if ok {
+			out = append(out, keys[i])
+		}
+	}
+	return out, nil
+}
+
+// Bytes reports how many bytes of history Find reads for kind.
+func (h *History) Bytes(kind Kind) (int64, error) {
+	segs, err := h.segments(kind)
+	var n int64
+	for _, s := range segs {
+		n += s.size
+	}
+	return n, err
+}
+
 const (
 	fnvOffset = 14695981039346656037
 	fnvPrime  = 1099511628211
@@ -424,6 +455,12 @@ func (h *History) mergeAll(kind Kind) error {
 
 // merge replaces segs with one segment holding all their keys once.
 func (h *History) merge(kind Kind, segs []segment) error {
+	_, err := h.mergeTo(kind, segs)
+	return err
+}
+
+// mergeTo is merge, returning the new segment's path.
+func (h *History) mergeTo(kind Kind, segs []segment) (string, error) {
 	readers := make([]*segmentReader, 0, len(segs))
 	defer func() {
 		for _, r := range readers {
@@ -433,25 +470,30 @@ func (h *History) merge(kind Kind, segs []segment) error {
 	for _, s := range segs {
 		r, err := openSegment(s.path)
 		if err != nil {
-			return err
+			return "", err
 		}
 		readers = append(readers, r)
 	}
 	w, err := newSegmentWriter(filepath.Join(h.dir, kind.String()))
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer w.abort()
 	if err := mergeInto(w, readers); err != nil {
-		return err
+		return "", err
 	}
-	if _, err := w.finish(); err != nil {
-		return err
+	path, err := w.finish()
+	if err != nil {
+		return "", err
 	}
+	for _, r := range readers {
+		r.close()
+	}
+	readers = nil
 	for _, s := range segs {
 		if err := os.Remove(s.path); err != nil {
-			return err
+			return "", err
 		}
 	}
-	return nil
+	return path, nil
 }

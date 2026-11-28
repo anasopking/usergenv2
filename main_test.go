@@ -84,7 +84,7 @@ func TestMenuTrainThenEditOwn(t *testing.T) {
 	got := runMenu(t,
 		"1", "names.txt", // train
 		"1", "names.txt", // train again: all already known
-		"2", "", "", "1", "", `to\ edit.txt`, // edit with own knowledge, defaults otherwise
+		"2", "", "", "1", "20", `to\ edit.txt`, // edit with own knowledge: 20 usernames
 		"0",
 	)
 	mustContain(t, got,
@@ -94,16 +94,16 @@ func TestMenuTrainThenEditOwn(t *testing.T) {
 		"(skipped 155 already known, 0 garbage)",
 		"Which knowledge?\n  1 - Own\n  2 - Claude\n  3 - Both\n",
 		"Choose 1-3 [3]: ",
-		"Edits per username (1-1000, or max) [10]: ",
-		"Editing  [██████████████████████████████] 100%",
+		"How many usernames do you want (like 100M, 1.5M, 250k, or max) [1M]: ",
+		"Editing  [██████████████████████████████] 100%  20 of 20",
 	)
 	saved := regexp.MustCompile(`Saved (\d+) edited usernames \(3-24 characters\) to (edited_\d+\.txt) in `).FindStringSubmatch(got)
 	if saved == nil {
 		t.Fatalf("no edits saved:\n%s", got)
 	}
 	edits := readLines(t, saved[2])
-	if len(edits) == 0 || len(edits) > 30 { // up to 10 for each of 3 lines
-		t.Fatalf("%s has %d lines, want 1-30", saved[2], len(edits))
+	if len(edits) != 20 {
+		t.Fatalf("%s has %d lines, want the 20 asked for", saved[2], len(edits))
 	}
 	for _, ed := range edits {
 		if strings.EqualFold(ed, "ShadowFox") || strings.EqualFold(ed, "DarkWolf_7") {
@@ -129,7 +129,7 @@ func TestMenuEditClaudeAndMax(t *testing.T) {
 	mustContain(t, got,
 		"You haven't trained your own knowledge yet",
 		"Choose 1, 2 or 3.",
-		"Enter a number from 1 to 1000, or max.",
+		"Enter how many usernames you want, like 100M, 1.5M, 250k or 5000, or max.",
 		"max makes every edit the knowledge allows",
 	)
 	edits := editedFile(t)
@@ -152,8 +152,8 @@ func TestMenuEditClaudeAndMax(t *testing.T) {
 		t.Errorf("edits don't cover both names: %d of john.smith, %d of maria.lopez92", john, maria)
 	}
 	c, _ := loadSettings(settingsFile)
-	if c.Knowledge != claudeKnowledge || c.EditsPerName != 0 {
-		t.Errorf("choices not remembered: knowledge %q, edits %d", c.Knowledge, c.EditsPerName)
+	if c.Knowledge != claudeKnowledge || c.Wanted != 0 {
+		t.Errorf("choices not remembered: knowledge %q, wanted %d", c.Knowledge, c.Wanted)
 	}
 
 	// Next time, Enter keeps Claude and max.
@@ -218,7 +218,7 @@ func TestMenuEditAsksLengths(t *testing.T) {
 		"2",
 		"2", "abc", "6", // shortest: out of range, not a number, then 6
 		"5", "10", // longest: below the shortest, then 10
-		"1", "", "mine.txt",
+		"1", "8", "mine.txt",
 		"0",
 	)
 	mustContain(t, got,
@@ -243,7 +243,7 @@ func TestMenuSettingsApply(t *testing.T) {
 	writeFile(t, "mine.txt", "ShadowFox\nDarkWolf_7\nStormHawk99\n")
 	got := runMenu(t,
 		"4",             // settings
-		"4", "abc", "3", // edits per username: invalid, then 3
+		"4", "abc", "3", // how many usernames: invalid, then 3
 		"6", "2", // longest length 2: out of range
 		"6", "16", // longest length 16
 		"5", "20", // shortest 20 > longest 16: refused
@@ -256,7 +256,7 @@ func TestMenuSettingsApply(t *testing.T) {
 		"0",
 	)
 	mustContain(t, got,
-		"Enter a number from 1 to 1000, or max.",
+		"Enter how many usernames you want, like 100M, 1.5M, 250k or 5000, or max.",
 		"Not changed: edit lengths must be 3-24.",
 		"Not changed: edit shortest length 20 is above longest length 16.",
 		"    7  Knowledge (own, claude or both)                own",
@@ -270,8 +270,8 @@ func TestMenuSettingsApply(t *testing.T) {
 	if _, err := os.Stat("other.model"); err != nil {
 		t.Errorf("training ignored the file setting: %v", err)
 	}
-	if n := len(editedFile(t)); n == 0 || n > 9 {
-		t.Errorf("%d edits for 3 names at 3 per name, want 1-9", n)
+	if n := len(editedFile(t)); n != 3 {
+		t.Errorf("%d edits, want the 3 asked for", n)
 	}
 
 	c, err := loadSettings(settingsFile)
@@ -279,7 +279,7 @@ func TestMenuSettingsApply(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := defaultSettings()
-	want.EditsPerName, want.EditMaxLen, want.Seed, want.ModelFile, want.Knowledge = 3, 16, 42, "other.model", ownKnowledge
+	want.Wanted, want.EditMaxLen, want.Seed, want.ModelFile, want.Knowledge = 3, 16, 42, "other.model", ownKnowledge
 	if c != want {
 		t.Errorf("saved settings = %+v, want %+v", c, want)
 	}
@@ -320,26 +320,37 @@ func TestEditCommand(t *testing.T) {
 	if err := editCommand([]string{"-knowledge", "own", "mine.txt"}); err == nil {
 		t.Error("edit with own knowledge succeeded without a trained model")
 	}
-	if err := editCommand([]string{"-edits", "lots", "mine.txt"}); err == nil {
-		t.Error("edit accepted -edits lots")
+	if err := editCommand([]string{"-n", "lots", "mine.txt"}); err == nil {
+		t.Error("edit accepted -n lots")
 	}
-	if err := editCommand([]string{"-knowledge", "claude", "-edits", "4", "-seed", "1", "mine.txt"}); err != nil {
+	if err := editCommand([]string{"-knowledge", "claude", "-n", "40", "-seed", "1", "mine.txt"}); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(editedFile(t)); n == 0 || n > 8 {
-		t.Errorf("got %d edits for 2 names at 4 per name", n)
+	if n := len(editedFile(t)); n != 40 {
+		t.Errorf("got %d edits, want the 40 asked for", n)
 	}
 }
 
-func TestParseEdits(t *testing.T) {
-	for in, want := range map[string]int{"1": 1, "10": 10, "1,000": 1000, "max": 0, "MAX": 0} {
-		if got, err := parseEdits(in); err != nil || got != want {
-			t.Errorf("parseEdits(%q) = %d, %v; want %d", in, got, err, want)
+func TestParseWanted(t *testing.T) {
+	for in, want := range map[string]int64{
+		"1": 1, "5000": 5000, "1,000": 1000, "100M": 100_000_000, "100m": 100_000_000,
+		"1.5M": 1_500_000, "250k": 250_000, "2B": 2_000_000_000, " 10 M ": 10_000_000, "max": 0, "MAX": 0,
+	} {
+		if got, err := parseWanted(in); err != nil || got != want {
+			t.Errorf("parseWanted(%q) = %d, %v; want %d", in, got, err, want)
 		}
 	}
-	for _, in := range []string{"0", "-1", "1001", "all", ""} {
-		if _, err := parseEdits(in); err == nil {
-			t.Errorf("parseEdits(%q) succeeded", in)
+	for _, in := range []string{"0", "-1", "0.4", "lots", "", "1x", "200B"} {
+		if _, err := parseWanted(in); err == nil {
+			t.Errorf("parseWanted(%q) succeeded", in)
+		}
+	}
+	for n, want := range map[int64]string{0: "max", 100_000_000: "100M", 1_500_000: "1.5M", 250_000: "250k", 5000: "5,000", 1_234_567: "1,234,567", 2_000_000_000: "2B"} {
+		if got := wantedLabel(n); got != want {
+			t.Errorf("wantedLabel(%d) = %q, want %q", n, got, want)
+		}
+		if back, err := parseWanted(wantedLabel(n)); err != nil || back != n {
+			t.Errorf("parseWanted(wantedLabel(%d)) = %d, %v", n, back, err)
 		}
 	}
 }
@@ -408,8 +419,8 @@ func TestLoadSettings(t *testing.T) {
 	if c, err := loadSettings("missing.json"); err != nil || c != defaultSettings() {
 		t.Errorf("missing file: %+v, %v; want defaults", c, err)
 	}
-	writeFile(t, "partial.json", `{"edits_per_username": 4}`)
-	if c, err := loadSettings("partial.json"); err != nil || c.EditsPerName != 4 || c.Knowledge != bothKnowledge {
+	writeFile(t, "partial.json", `{"usernames_wanted": 4}`)
+	if c, err := loadSettings("partial.json"); err != nil || c.Wanted != 4 || c.Knowledge != bothKnowledge {
 		t.Errorf("partial file: %+v, %v", c, err)
 	}
 	for name, body := range map[string]string{

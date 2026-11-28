@@ -188,12 +188,12 @@ func (s *session) edit() error {
 	if err != nil {
 		return err
 	}
-	perName, err := s.askEdits()
+	wanted, err := s.askWanted()
 	if err != nil {
 		return err
 	}
 	next := s.cfg
-	next.EditMinLen, next.EditMaxLen, next.Knowledge, next.EditsPerName = minLen, maxLen, choice, perName
+	next.EditMinLen, next.EditMaxLen, next.Knowledge, next.Wanted = minLen, maxLen, choice, wanted
 	if err := s.remember(next); err != nil {
 		return err
 	}
@@ -201,8 +201,8 @@ func (s *session) edit() error {
 	if err != nil {
 		return err
 	}
-	opts := edit.Options{Max: perName, AllowKnown: s.cfg.AllowKnown, MinLen: minLen, MaxLen: maxLen, Unique: s.cfg.Unique}
-	summary, err := editFile(models, path, opts, s.cfg.Seed, ".", s.out, s.cfg.history())
+	opts := edit.Options{AllowKnown: s.cfg.AllowKnown, MinLen: minLen, MaxLen: maxLen, Unique: s.cfg.Unique}
+	summary, err := editFile(models, path, opts, wanted, s.cfg.Seed, ".", s.out, s.cfg.history())
 	if err != nil {
 		return err
 	}
@@ -248,18 +248,18 @@ func (s *session) chooseKnowledge() ([]*markov.Model, string, error) {
 	}
 }
 
-// askEdits asks how many edits to make per username, offering the last
-// answer. It returns 0 for max.
-func (s *session) askEdits() (int, error) {
+// askWanted asks how many usernames to make, offering the last answer. It
+// returns 0 for max.
+func (s *session) askWanted() (int64, error) {
 	for {
-		answer, err := s.ask(fmt.Sprintf("Edits per username (1-%d, or max) [%s]: ", maxEditsPerName, editsLabel(s.cfg.EditsPerName)))
+		answer, err := s.ask(fmt.Sprintf("How many usernames do you want (like 100M, 1.5M, 250k, or max) [%s]: ", wantedLabel(s.cfg.Wanted)))
 		if err != nil {
 			return 0, err
 		}
 		if answer == "" {
-			return s.cfg.EditsPerName, nil
+			return s.cfg.Wanted, nil
 		}
-		n, err := parseEdits(answer)
+		n, err := parseWanted(answer)
 		if err != nil {
 			fmt.Fprintln(s.out, capitalize(err.Error())+".")
 			continue

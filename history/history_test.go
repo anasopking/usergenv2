@@ -270,3 +270,37 @@ func TestRadixSort(t *testing.T) {
 		t.Error("radixSort differs from a stable sort")
 	}
 }
+
+// AddFrom leaves the big segment alone and makes the new names findable.
+func TestAddFromKeepsBigSegment(t *testing.T) {
+	h := open(t)
+	var big strings.Builder
+	for i := range 200_000 {
+		fmt.Fprintf(&big, "old.name%d\n", i)
+	}
+	if _, err := h.Import(strings.NewReader(big.String())); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := h.segments(Exact)
+	var small strings.Builder
+	for i := range 1000 {
+		fmt.Fprintf(&small, "new.name%d\n", i)
+	}
+	if err := h.AddFrom(strings.NewReader(small.String())); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := h.segments(Exact)
+	if !slices.ContainsFunc(after, func(s segment) bool { return s.path == before[0].path }) {
+		t.Error("AddFrom rewrote the big segment")
+	}
+	got := seen(t, h, Exact, "old.name5", "new.name999", "other")
+	if want := []bool{true, true, false}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	keys := []uint64{Key(Hash(Exact, "new.name3")), Key(Hash(Exact, "nobody"))}
+	slices.Sort(keys)
+	found, err := h.Find(Exact, keys, nil)
+	if err != nil || len(found) != 1 || found[0] != Key(Hash(Exact, "new.name3")) {
+		t.Errorf("Find = %v, %v", found, err)
+	}
+}

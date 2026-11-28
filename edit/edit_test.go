@@ -2,9 +2,11 @@ package edit
 
 import (
 	"bytes"
+	"fmt"
 	"math/rand/v2"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"unicode/utf8"
 
@@ -128,13 +130,13 @@ func TestRun(t *testing.T) {
 		in.WriteString(inputs[i%len(inputs)] + "\n")
 	}
 
-	run := func() (string, int) {
-		seen := map[uint64]struct{}{}
+	run := func() (string, int64) {
+		seen := NewSet()
 		for _, name := range inputs {
-			seen[markov.FoldHash(name)] = struct{}{}
+			seen.Add(markov.FoldHash(name))
 		}
 		var out bytes.Buffer
-		n, err := e.Run(strings.NewReader(in.String()), &out, seen, 7)
+		n, err := e.Run(strings.NewReader(in.String()), &out, RunOptions{Seen: seen, Seed: 7})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -142,7 +144,7 @@ func TestRun(t *testing.T) {
 	}
 	out, n := run()
 	lines := strings.Fields(out)
-	if n == 0 || n != len(lines) {
+	if n == 0 || n != int64(len(lines)) {
 		t.Fatalf("Run wrote %d lines, reported %d", len(lines), n)
 	}
 	seen := map[string]bool{}
@@ -449,5 +451,52 @@ func TestEditNeverExceedsMax(t *testing.T) {
 				t.Fatalf("%s: %d edits with Max 1: %v", name, len(got), got)
 			}
 		}
+	}
+}
+
+func TestRunLimitSkipAndEdited(t *testing.T) {
+	e := editor(t, Options{Max: 5})
+	var in strings.Builder
+	for i := range 5000 {
+		fmt.Fprintf(&in, "Shadow%dFox\n", i)
+	}
+	var out bytes.Buffer
+	var edited atomic.Int64
+	lines := make([]bool, 5000)
+	n, err := e.Run(strings.NewReader(in.String()), &out, RunOptions{
+		Seed:   1,
+		Limit:  777,
+		Skip:   func(i int) bool { return i%2 == 1 },
+		Edited: func(i, edits int) { lines[i] = true; edited.Add(int64(edits)) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 777 || len(strings.Fields(out.String())) != 777 {
+		t.Errorf("wrote %d (%d lines), want the limit of 777", n, len(strings.Fields(out.String())))
+	}
+	for i, ok := range lines {
+		if ok && i%2 == 1 {
+			t.Fatalf("line %d was skipped but edited", i)
+		}
+	}
+	if edited.Load() < 777 {
+		t.Errorf("Edited counted %d edits, fewer than written", edited.Load())
+	}
+}
+
+func TestSet(t *testing.T) {
+	s := NewSet()
+	ref := map[uint64]bool{}
+	rng := rand.New(rand.NewPCG(1, 2))
+	for range 200_000 {
+		k := rng.Uint64N(150_000) // repeats, and 0
+		if got, want := s.Add(k), !ref[k]; got != want {
+			t.Fatalf("Add(%d) = %v, want %v", k, got, want)
+		}
+		ref[k] = true
+	}
+	if s.Len() != len(ref) {
+		t.Errorf("Len = %d, want %d", s.Len(), len(ref))
 	}
 }

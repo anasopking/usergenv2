@@ -16,19 +16,26 @@ const barWidth = 30
 // progress draws a bar that fills as work is done, measured in units such as
 // bytes of input read. A nil writer draws nothing.
 type progress struct {
-	out   io.Writer
-	label string
-	total int64 // <= 0 if unknown
-	done  atomic.Int64
-	start time.Time
-	stop  chan struct{}
-	wg    sync.WaitGroup
+	out      io.Writer
+	label    string
+	total    int64 // <= 0 if unknown
+	counting bool  // done and total count usernames, not bytes
+	done     atomic.Int64
+	start    time.Time
+	stop     chan struct{}
+	wg       sync.WaitGroup
 }
 
 func startProgress(out io.Writer, label string, total int64) *progress {
 	p := &progress{out: out, label: label, total: total, start: time.Now(), stop: make(chan struct{})}
-	if out == nil {
-		return p
+	p.run()
+	return p
+}
+
+// run draws the bar now and then every 100ms until end.
+func (p *progress) run() {
+	if p.out == nil {
+		return
 	}
 	p.draw()
 	p.wg.Add(1)
@@ -45,6 +52,14 @@ func startProgress(out io.Writer, label string, total int64) *progress {
 			}
 		}
 	}()
+}
+
+// startCount is startProgress for a bar counting usernames made: done of
+// total so far (total 0 if there is no end), shown as numbers too.
+func startCount(out io.Writer, label string, done, total int64) *progress {
+	p := &progress{out: out, label: label, total: total, counting: true, start: time.Now(), stop: make(chan struct{})}
+	p.done.Store(done)
+	p.run()
 	return p
 }
 
@@ -84,7 +99,11 @@ func (p *progress) end(completed bool) time.Duration {
 
 func (p *progress) draw() {
 	done := p.done.Load()
-	if p.total <= 0 {
+	switch {
+	case p.total <= 0 && p.counting:
+		fmt.Fprintf(p.out, "\r%-8s %s made", p.label, formatCount(int(done)))
+		return
+	case p.total <= 0:
 		fmt.Fprintf(p.out, "\r%-8s %.1f MB", p.label, float64(done)/1e6)
 		return
 	}
@@ -92,6 +111,9 @@ func (p *progress) draw() {
 	filled := int(frac * barWidth)
 	fmt.Fprintf(p.out, "\r%-8s [%s%s] %3d%%", p.label,
 		strings.Repeat("█", filled), strings.Repeat("░", barWidth-filled), int(frac*100))
+	if p.counting {
+		fmt.Fprintf(p.out, "  %s of %s", formatCount(int(done)), formatCount(int(p.total)))
+	}
 }
 
 // terminalOrNil returns f if it is a terminal, so progress bars are drawn

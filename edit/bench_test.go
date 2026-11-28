@@ -28,7 +28,7 @@ func BenchmarkRun(b *testing.B) {
 	b.SetBytes(int64(in.Len()))
 	b.ResetTimer()
 	for range b.N {
-		e.Run(strings.NewReader(in.String()), io.Discard, map[uint64]struct{}{}, 1)
+		e.Run(strings.NewReader(in.String()), io.Discard, RunOptions{Seed: 1})
 	}
 }
 
@@ -43,6 +43,6 @@ func BenchmarkRunEmail(b *testing.B) {
 	b.SetBytes(int64(in.Len()))
 	b.ResetTimer()
 	for range b.N {
-		e.Run(strings.NewReader(in.String()), io.Discard, map[uint64]struct{}{}, 1)
+		e.Run(strings.NewReader(in.String()), io.Discard, RunOptions{Seed: 1})
 	}
 }

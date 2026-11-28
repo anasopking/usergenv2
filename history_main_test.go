@@ -18,12 +18,12 @@ func claude() []*markov.Model { return []*markov.Model{knowledge.Model()} }
 // the two results.
 func editTwice(t *testing.T, hist historyConfig, list1, list2 string) ([]string, []string) {
 	t.Helper()
-	opts := edit.Options{Max: 50, Unique: true}
+	opts := edit.Options{Unique: true}
 	var results [2][]string
 	for i, list := range []string{list1, list2} {
 		writeFile(t, "in.txt", list)
 		dir := t.TempDir()
-		if _, err := editFile(claude(), "in.txt", opts, uint64(i+1), dir, nil, hist); err != nil {
+		if _, err := editFile(claude(), "in.txt", opts, 150, uint64(i+1), dir, nil, hist); err != nil {
 			t.Fatal(err)
 		}
 		if files, _ := filepath.Glob(dir + "/edited_*.txt"); len(files) == 1 {

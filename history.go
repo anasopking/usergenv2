@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"errors"
 	"flag"
 	"fmt"
@@ -9,7 +8,6 @@ import (
 	"os"
 
 	"github.com/anaassss/Project/history"
-	"github.com/anaassss/Project/markov"
 )
 
 // History: every username Edit saves is remembered, and never given again,
@@ -30,93 +28,11 @@ func (c historyConfig) kind() history.Kind {
 	return history.Exact
 }
 
-// key returns which usernames count as the same: names with the same key.
+// key returns which usernames count as the same: names with the same key,
+// which is also the history's fingerprint of them.
 func (c historyConfig) key() func(string) uint64 {
-	if !c.SameDigits {
-		return markov.FoldHash
-	}
-	return func(name string) uint64 { return history.Hash(history.Digitless, name) }
-}
-
-// filterNew returns names, in order, without those given before, and how
-// many it left out. It draws a progress bar on bar (nil for none).
-func (c historyConfig) filterNew(names []string, bar io.Writer) ([]string, int, error) {
-	if c.Path == "" || len(names) == 0 {
-		return names, 0, nil
-	}
-	h, err := history.Open(c.Path)
-	if err != nil {
-		return nil, 0, fmt.Errorf("opening history: %w", err)
-	}
-	stats, err := h.Stats()
-	if err != nil {
-		return nil, 0, fmt.Errorf("reading history: %w", err)
-	}
-	if stats.Names == 0 {
-		return names, 0, nil
-	}
-	hashes := make([]uint64, len(names))
-	for i, name := range names {
-		hashes[i] = history.Hash(c.kind(), name)
-	}
-	p := startProgress(bar, "History", stats.Bytes/2) // one kind of the two is read
-	seen, err := h.Seen(c.kind(), hashes, func(read int64) { p.done.Store(read) })
-	p.end(err == nil)
-	if err != nil {
-		return nil, 0, fmt.Errorf("reading history: %w", err)
-	}
-	kept := names[:0:0]
-	for i, name := range names {
-		if !seen[i] {
-			kept = append(kept, name)
-		}
-	}
-	return kept, len(names) - len(kept), nil
-}
-
-// remember adds names to the history, if it is on.
-func (c historyConfig) remember(names []string) error {
-	if c.Path == "" || len(names) == 0 {
-		return nil
-	}
-	h, err := history.Open(c.Path)
-	if err == nil {
-		err = h.Add(names)
-	}
-	if err != nil {
-		return fmt.Errorf("the usernames were saved, but adding them to the history failed: %w", err)
-	}
-	return nil
-}
-
-// readNames reads the usernames in the file at path, one per line.
-func readNames(path string) ([]string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	var names []string
-	err = markov.ScanNames(f, func(name string) { names = append(names, name) })
-	return names, err
-}
-
-// writeNames writes names to the file at path, one per line.
-func writeNames(path string, names []string) error {
-	f, err := os.Create(path)
-	if err != nil {
-		return err
-	}
-	w := bufio.NewWriterSize(f, 1<<20)
-	for _, name := range names {
-		w.WriteString(name)
-		w.WriteByte('\n')
-	}
-	if err := w.Flush(); err != nil {
-		f.Close()
-		return err
-	}
-	return f.Close()
+	kind := c.kind()
+	return func(name string) uint64 { return history.Hash(kind, name) }
 }
 
 // importHistory adds every username in the files at paths to the history at

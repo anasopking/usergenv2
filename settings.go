@@ -24,8 +24,8 @@ type settings struct {
 	Order        int    `json:"order"` // context length for a new model
 	SaveRejected bool   `json:"save_rejected"`
 	DryRun       bool   `json:"dry_run"`
-	EditsPerName int    `json:"edits_per_username"` // 0 means max
-	Knowledge    string `json:"knowledge"`          // own, claude or both
+	Wanted       int64  `json:"usernames_wanted"` // how many usernames Edit makes; 0 means max
+	Knowledge    string `json:"knowledge"`        // own, claude or both
 	EditMinLen   int    `json:"edit_min_length"`
 	EditMaxLen   int    `json:"edit_max_length"`
 	AllowKnown   bool   `json:"allow_known"`
@@ -38,22 +38,17 @@ type settings struct {
 
 func defaultSettings() settings {
 	return settings{
-		ModelFile:    defaultModel,
-		Order:        defaultOrder,
-		EditsPerName: defaultMaxEdits,
-		Knowledge:    bothKnowledge,
-		EditMinLen:   markov.MinNameLen,
-		EditMaxLen:   markov.MaxNameLen,
-		Unique:       true,
-		HistoryOn:    true,
-		HistoryFile:  defaultHistory,
+		ModelFile:   defaultModel,
+		Order:       defaultOrder,
+		Wanted:      defaultWanted,
+		Knowledge:   bothKnowledge,
+		EditMinLen:  markov.MinNameLen,
+		EditMaxLen:  markov.MaxNameLen,
+		Unique:      true,
+		HistoryOn:   true,
+		HistoryFile: defaultHistory,
 	}
 }
-
-// Limits for settings typed into the menu.
-const (
-	maxEditsPerName = 1000
-)
 
 func (c settings) validate() error {
 	switch {
@@ -61,8 +56,8 @@ func (c settings) validate() error {
 		return errors.New("model file must not be empty")
 	case c.Order < 1 || c.Order > markov.MaxOrder:
 		return fmt.Errorf("context length must be 1-%d", markov.MaxOrder)
-	case c.EditsPerName < 0 || c.EditsPerName > maxEditsPerName:
-		return fmt.Errorf("edits per username must be 1-%d, or max", maxEditsPerName)
+	case c.Wanted < 0 || c.Wanted > maxWanted:
+		return fmt.Errorf("how many usernames must be 1-%s, or max", wantedLabel(maxWanted))
 	case !slices.Contains(knowledgeChoices, c.Knowledge):
 		return fmt.Errorf("knowledge must be own, claude or both")
 	case !nameLen(c.EditMinLen) || !nameLen(c.EditMaxLen):
@@ -172,14 +167,14 @@ var options = []option{
 	boolOption("Training", "Dry run: learn nothing, just report", func(c *settings) *bool { return &c.DryRun }),
 	{
 		group: "Edit",
-		label: "Edits per username (1-1000, or max)",
-		show:  func(c *settings) string { return editsLabel(c.EditsPerName) },
+		label: "How many usernames (like 100M, or max)",
+		show:  func(c *settings) string { return wantedLabel(c.Wanted) },
 		set: func(c *settings, v string) error {
-			n, err := parseEdits(v)
+			n, err := parseWanted(v)
 			if err != nil {
 				return err
 			}
-			c.EditsPerName = n
+			c.Wanted = n
 			return nil
 		},
 	},

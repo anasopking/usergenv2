@@ -26,6 +26,62 @@ const (
 // large files: memory use stays small, and each name costs about 2 bytes
 // on disk per kind of fingerprint. It returns how many lines it read.
 func (h *History) Import(r io.Reader) (int64, error) {
+	lines, _, err := h.read(r)
+	if err != nil {
+		return lines, err
+	}
+	// Workers save many small segments; merge them, with what the history
+	// already held, into one per kind.
+	for _, k := range Kinds {
+		if err := h.mergeAll(k); err != nil {
+			return lines, err
+		}
+	}
+	return lines, nil
+}
+
+// AddFrom remembers every username in r, as Import does, but merges only
+// the new names together, leaving the history's big segments as they are:
+// adding a run's edits then costs time for those edits, not for the whole
+// history.
+func (h *History) AddFrom(r io.Reader) error {
+	_, added, err := h.read(r)
+	if err != nil {
+		return err
+	}
+	for _, k := range Kinds {
+		paths := added[k]
+		for len(paths) > 1 {
+			var next []string
+			for i := 0; i < len(paths); i += mergeFanIn {
+				group := paths[i:min(i+mergeFanIn, len(paths))]
+				if len(group) == 1 {
+					next = append(next, group[0])
+					continue
+				}
+				var segs []segment
+				for _, p := range group {
+					segs = append(segs, segment{path: p})
+				}
+				path, err := h.mergeTo(k, segs)
+				if err != nil {
+					return err
+				}
+				next = append(next, path)
+			}
+			paths = next
+		}
+		if err := h.compact(k); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// read saves every username in r as new segments, unmerged, and returns how
+// many lines it read and each kind's new segments.
+func (h *History) read(r io.Reader) (int64, [len(kindDirs)][]string, error) {
+	var added [len(kindDirs)][]string
 	workers := runtime.GOMAXPROCS(0)
 	chunks := make(chan []byte, workers)
 	var lines atomic.Int64
@@ -46,9 +102,15 @@ func (h *History) Import(r io.Reader) (int64, error) {
 				if len(keys[k]) == 0 {
 					return
 				}
-				if err := h.saveRun(k, keys[k]); err != nil {
+				path, err := h.saveRun(k, keys[k])
+				keys[k] = keys[k][:0]
+				if err != nil {
 					fail(err)
+					return
 				}
+				mu.Lock()
+				added[k] = append(added[k], path)
+				mu.Unlock()
 				keys[k] = keys[k][:0]
 			}
 			for chunk := range chunks {
@@ -113,34 +175,23 @@ func (h *History) Import(r io.Reader) (int64, error) {
 	}
 	close(chunks)
 	wg.Wait()
-	if err := cmpOr(readErr, firstErr); err != nil {
-		return lines.Load(), err
-	}
-	// Workers save many small segments; merge them, with what the history
-	// already held, into one per kind.
-	for _, k := range Kinds {
-		if err := h.mergeAll(k); err != nil {
-			return lines.Load(), err
-		}
-	}
-	return lines.Load(), nil
+	return lines.Load(), added, cmpOr(readErr, firstErr)
 }
 
 // saveRun sorts keys and saves them as a new segment of kind, without
-// merging.
-func (h *History) saveRun(kind Kind, keys []uint64) error {
+// merging, returning its path.
+func (h *History) saveRun(kind Kind, keys []uint64) (string, error) {
 	slices.Sort(keys)
 	keys = slices.Compact(keys)
 	w, err := newSegmentWriter(filepath.Join(h.dir, kind.String()))
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer w.abort()
 	for _, k := range keys {
 		if err := w.add(k); err != nil {
-			return err
+			return "", err
 		}
 	}
-	_, err = w.finish()
-	return err
+	return w.finish()
 }

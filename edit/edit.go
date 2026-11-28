@@ -18,12 +18,9 @@
 package edit
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
-	"io"
 	"math/rand/v2"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -73,6 +70,14 @@ type Options struct {
 	// Key, if non-nil, decides which edits Run counts as the same: those
 	// with the same Key. nil means markov.FoldHash, the name ignoring case.
 	Key func(name string) uint64
+}
+
+// WithMax returns a copy of e that makes up to max edits per username (0
+// for every edit the knowledge allows).
+func (e *Editor) WithMax(max int) *Editor {
+	c := *e
+	c.opts.Max = max
+	return &c
 }
 
 // Editor edits usernames with one or more models. It is safe for concurrent
@@ -554,93 +559,6 @@ func (e *Editor) Edit(rng *rand.Rand, name string, dst []string) []string {
 		}
 	}
 	return dst
-}
-
-// Run edits every username in in (see markov.ScanNames) and writes the edits
-// to out, one per line, using all CPU cores. An edit is written only if its
-// Options.Key is not already in seen, and is then added to it; start seen
-// with the input names' keys to keep edits distinct from them. Output
-// follows input order and, for a given seed, is the same on every run. Run
-// returns the number of edits written.
-func (e *Editor) Run(in io.Reader, out io.Writer, seen map[uint64]struct{}, seed uint64) (int, error) {
-	type job struct {
-		seq    uint64
-		names  []string
-		edits  []string
-		hashes []uint64 // each edit's key, worked out on the worker's core
-		done   chan struct{}
-	}
-	key := e.opts.Key
-	if key == nil {
-		key = markov.FoldHash
-	}
-	workers := runtime.GOMAXPROCS(0)
-	work := make(chan *job, workers)
-	ordered := make(chan *job, 2*workers)
-
-	for range workers {
-		go func() {
-			for j := range work {
-				rng := rand.New(rand.NewPCG(seed, j.seq))
-				for _, name := range j.names {
-					j.edits = e.Edit(rng, name, j.edits)
-				}
-				j.hashes = make([]uint64, len(j.edits))
-				for i, ed := range j.edits {
-					j.hashes[i] = key(ed)
-				}
-				close(j.done)
-			}
-		}()
-	}
-
-	var scanErr error
-	go func() {
-		defer close(work)
-		defer close(ordered)
-		var seq uint64
-		names := make([]string, 0, batchSize)
-		send := func() {
-			j := &job{seq: seq, names: names, done: make(chan struct{})}
-			ordered <- j
-			work <- j
-			seq++
-			names = make([]string, 0, batchSize)
-		}
-		scanErr = markov.ScanNames(in, func(name string) {
-			if names = append(names, name); len(names) == batchSize {
-				send()
-			}
-		})
-		if len(names) > 0 {
-			send()
-		}
-	}()
-
-	w := bufio.NewWriterSize(out, 1<<20)
-	written := 0
-	var writeErr error
-	for j := range ordered {
-		<-j.done
-		for i, ed := range j.edits {
-			h := j.hashes[i]
-			if _, dup := seen[h]; dup || writeErr != nil {
-				continue
-			}
-			seen[h] = struct{}{}
-			w.WriteString(ed)
-			if writeErr = w.WriteByte('\n'); writeErr == nil {
-				written++
-			}
-		}
-	}
-	if err := w.Flush(); writeErr == nil {
-		writeErr = err
-	}
-	if scanErr != nil {
-		return written, scanErr
-	}
-	return written, writeErr
 }
 
 // join rebuilds segs with segs[i] replaced by w styled as style, in one
