@@ -69,6 +69,10 @@ type Options struct {
 	// xX…Xx, playz or .io (taken off each username before it is edited),
 	// and not plain like johnkevin (see knowledge.Unique).
 	Unique bool
+
+	// Key, if non-nil, decides which edits Run counts as the same: those
+	// with the same Key. nil means markov.FoldHash, the name ignoring case.
+	Key func(name string) uint64
 }
 
 // Editor edits usernames with one or more models. It is safe for concurrent
@@ -543,8 +547,8 @@ func (e *Editor) Edit(rng *rand.Rand, name string, dst []string) []string {
 
 // Run edits every username in in (see markov.ScanNames) and writes the edits
 // to out, one per line, using all CPU cores. An edit is written only if its
-// markov.FoldHash is not already in seen, and is then added to it; start seen
-// with the input names' hashes to keep edits distinct from them. Output
+// Options.Key is not already in seen, and is then added to it; start seen
+// with the input names' keys to keep edits distinct from them. Output
 // follows input order and, for a given seed, is the same on every run. Run
 // returns the number of edits written.
 func (e *Editor) Run(in io.Reader, out io.Writer, seen map[uint64]struct{}, seed uint64) (int, error) {
@@ -593,13 +597,17 @@ func (e *Editor) Run(in io.Reader, out io.Writer, seen map[uint64]struct{}, seed
 		}
 	}()
 
+	key := e.opts.Key
+	if key == nil {
+		key = markov.FoldHash
+	}
 	w := bufio.NewWriterSize(out, 1<<20)
 	written := 0
 	var writeErr error
 	for j := range ordered {
 		<-j.done
 		for _, ed := range j.edits {
-			h := markov.FoldHash(ed)
+			h := key(ed)
 			if _, dup := seen[h]; dup || writeErr != nil {
 				continue
 			}

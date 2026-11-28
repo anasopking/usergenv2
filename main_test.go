@@ -180,7 +180,7 @@ func TestMenuSurvivesErrorsAndEOF(t *testing.T) {
 	t.Chdir(t.TempDir())
 	// A missing file is reported and the menu continues; input then ends.
 	got := runMenu(t, "1", "missing.txt", "9")
-	mustContain(t, got, "Error: stat missing.txt", "Choose 1-6, or 0 to exit.")
+	mustContain(t, got, "Error: stat missing.txt", "Choose 1-7, or 0 to exit.")
 }
 
 func TestMenuInfoAndClear(t *testing.T) {

@@ -28,6 +28,7 @@ go build -o usergen .
   4 - Knowledge info
   5 - Settings
   6 - Clear own knowledge
+  7 - History (usernames never given twice)
   0 - Exit
 > 2
 Shortest length (3-24) [3]: 8
@@ -64,6 +65,8 @@ too plain to keep); `xXShadowXx` became `shadow`, too short for 8-14.
 5. **Settings** changes how the other options work (below).
 6. **Clear own knowledge** deletes your own knowledge after you type `yes`.
    Claude's built-in knowledge stays.
+7. **History** shows how many usernames have been given out, adds a list
+   you already have to it, or clears it (see [History](#history)).
 
 `max` makes every edit the knowledge allows: every learned word or number
 swapped into every part of the name, plus whatever the model can write. That
@@ -127,6 +130,42 @@ Uncommon names pass (`kevin.hollis`, `jason4471`), so your own knowledge
 still edits in its own style, just without decorations or plain results.
 Turn it off in Settings, or with `-unique=false`, to edit any style.
 
+## History
+
+usergen remembers every username Edit and Generate have saved, and never
+gives one again: not in the same file, not when you edit another list
+later, not a year later. You don't have to do anything; it is on by default.
+
+```
+Saved 660,265 edited usernames (3-24 characters) to edited_660265.txt in 1.4s (skipped 132,790 given before)
+```
+
+It doesn't keep the usernames, only a tiny fingerprint of each, sorted and
+compressed into `usergen.history`. That takes about 2 bytes per username
+instead of the 15 a list of them does, and it is read from disk rather than
+memory, so it works on an ordinary computer however big it gets:
+
+| Usernames remembered | List of them | History | Checking a run |
+|---:|---:|---:|---:|
+| 100 million | 2.8 GB | about 0.3 GB | under a second |
+| 7 billion | about 100 GB | about 15-20 GB | about 45 s on 4 cores |
+
+**Already have a big file of usernames you've given out?** Choose
+7 - History, then 1, and give it the file (or run
+`usergen history import FILE`). It reads any size, 100 million usernames
+in about 15 seconds, and afterwards you can delete the file.
+
+**Digits.** By default `john.smith92` and `john.smith93` are different
+names, so both can be given. Turn on *Same name with other digits counts as
+given* in Settings (or use `-same-digits`) and once one is given, the
+name with any other digits, or none, is never given. The history keeps
+both kinds of fingerprint, so you can switch at any time.
+
+A fingerprint never misses a username given before. Very rarely two
+usernames share one, and a new name is skipped as if given: about once in
+40,000 names when the history holds 7 billion, and less often when it
+holds fewer.
+
 ## Settings
 
 Choose a number to change a setting; on/off settings flip straight away, and
@@ -157,6 +196,10 @@ Settings (saved in usergen.settings.json)
    15  Seed (0 = random each time)                    0
   Own knowledge
    16  File                                           usergen.model
+  History
+   17  Skip usernames given before                    on
+   18  Same name with other digits counts as given    off
+   19  File                                           usergen.history
     0  Back
 ```
 
@@ -258,7 +301,8 @@ Letters from any script are allowed, and real names such as `FirstStrike`,
 
 Everything the menu does is also a command, for scripts. Commands take
 flags and ignore the menu's settings file, so scripts behave the same
-wherever they run. Progress bars are drawn only when output goes to a
+wherever they run (they do use the history, `usergen.history`, unless
+given `-no-history`). Progress bars are drawn only when output goes to a
 terminal.
 
 ```sh
@@ -270,6 +314,9 @@ terminal.
 ./usergen edit -unique=false mine.txt       # any style, decorations kept
 ./usergen generate -n 20 -knowledge claude  # brand-new usernames from scratch
 ./usergen stats                             # your own knowledge
+./usergen history import given.txt          # remember usernames given before
+./usergen history stats
+./usergen history clear -yes                # forget them all
 ```
 
 | Flag | Command | Meaning |
@@ -285,6 +332,9 @@ terminal.
 | `-allow-known` | edit, generate | allow names the knowledge learned from |
 | `-unique` | edit, generate | only lowercase email-style names, without decorations or plain names (default `true`) |
 | `-n`, `-min`, `-max`, `-temp`, `-order` | generate | count, shortest and longest length, creativity, context |
+| `-history` | edit, generate, history | the history's directory (default `usergen.history`) |
+| `-no-history` | edit, generate | don't skip or remember usernames given before |
+| `-same-digits` | edit, generate | a username with other digits counts as the same |
 
 ## Own knowledge file
 

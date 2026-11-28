@@ -38,6 +38,7 @@ func editCommand(args []string) error {
 	seed := flags.Uint64("seed", 0, "random seed for repeatable output (0 = random)")
 	allowKnown := flags.Bool("allow-known", false, "allow edits that are usernames the model learned from")
 	unique := flags.Bool("unique", true, uniqueUsage)
+	hist := historyFlags(flags)
 	flags.Parse(args)
 	if flags.NArg() != 1 {
 		return errors.New("edit needs exactly one file of usernames")
@@ -59,7 +60,7 @@ func editCommand(args []string) error {
 		fmt.Fprintln(os.Stderr, note)
 	}
 	opts := edit.Options{Max: perName, AllowKnown: *allowKnown, MinLen: *minLen, MaxLen: *maxLen, Unique: *unique}
-	summary, err := editFile(models, flags.Arg(0), opts, *seed, ".", terminalOrNil(os.Stderr))
+	summary, err := editFile(models, flags.Arg(0), opts, *seed, ".", terminalOrNil(os.Stderr), hist())
 	if err != nil {
 		return err
 	}
@@ -69,14 +70,17 @@ func editCommand(args []string) error {
 
 // editFile edits every username in path and saves the edits, one per line,
 // to edited_<count>.txt in dir, drawing a progress bar on bar (nil for none).
-// It returns a one-line summary.
-func editFile(models []*markov.Model, path string, opts edit.Options, seed uint64, dir string, bar io.Writer) (string, error) {
+// Edits in hist are skipped, and the saved ones added to it. It returns a
+// one-line summary.
+func editFile(models []*markov.Model, path string, opts edit.Options, seed uint64, dir string, bar io.Writer, hist historyConfig) (string, error) {
 	if opts.MinLen == 0 {
 		opts.MinLen = markov.MinNameLen
 	}
 	if opts.MaxLen == 0 {
 		opts.MaxLen = markov.MaxNameLen
 	}
+	key := hist.key()
+	opts.Key = key
 	e, err := edit.New(models, opts)
 	if err != nil {
 		return "", err
@@ -91,14 +95,16 @@ func editFile(models []*markov.Model, path string, opts edit.Options, seed uint6
 		return "", err
 	}
 
+	start := time.Now()
 	p := startProgress(bar, "Editing", info.Size()*(readWeight+editWeight))
 	var out string
-	var count int
+	var count, skipped int
+	var kept []string // the edits saved, when there is a history
 	err = func() error {
 		// Note every input so that no edit repeats one.
 		seen := map[uint64]struct{}{}
 		err := markov.ScanNames(p.reader(f, readWeight), func(name string) {
-			seen[markov.FoldHash(name)] = struct{}{}
+			seen[key(name)] = struct{}{}
 		})
 		if err != nil {
 			return fmt.Errorf("reading %s: %w", path, err)
@@ -122,23 +128,48 @@ func editFile(models []*markov.Model, path string, opts edit.Options, seed uint6
 		if err != nil || count == 0 {
 			return err
 		}
+		if hist.Path != "" {
+			// Leave out edits given before, keeping the rest in order.
+			p.end(true)
+			p = startProgress(nil, "", 0)
+			edits, err := readNames(tmp.Name())
+			if err != nil {
+				return err
+			}
+			if kept, skipped, err = hist.filterNew(edits, bar); err != nil {
+				return err
+			}
+			if count = len(kept); count == 0 {
+				return nil
+			}
+			if err := writeNames(tmp.Name(), kept); err != nil {
+				return err
+			}
+		}
 		if err := os.Chmod(tmp.Name(), 0o644); err != nil {
 			return err
 		}
 		out, err = placeNumbered(tmp.Name(), dir, "edited", count)
 		return err
 	}()
-	elapsed := p.end(err == nil)
+	p.end(err == nil)
+	elapsed := time.Since(start)
 	if err != nil {
 		return "", err
 	}
-	return editSummary(out, count, opts, elapsed), nil
+	if err := hist.remember(kept); err != nil {
+		return "", err
+	}
+	return editSummary(out, count, skipped, opts, elapsed), nil
 }
 
-func editSummary(path string, count int, opts edit.Options, elapsed time.Duration) string {
+func editSummary(path string, count, skipped int, opts edit.Options, elapsed time.Duration) string {
 	lengths := fmt.Sprintf("%d-%d characters", opts.MinLen, opts.MaxLen)
 	if count == 0 {
+		if skipped > 0 {
+			return fmt.Sprintf("No new edits of %s found: all %s were given before. Try more edits per username, or other usernames.", lengths, formatCount(skipped))
+		}
 		return fmt.Sprintf("No edits of %s found; widen the lengths or train on more usernames like these.", lengths)
 	}
-	return fmt.Sprintf("Saved %s edited usernames (%s) to %s in %s", formatCount(count), lengths, path, formatDuration(elapsed))
+	return fmt.Sprintf("Saved %s edited usernames (%s) to %s in %s%s", formatCount(count), lengths, path, formatDuration(elapsed), skippedNote(skipped))
 }

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/anaassss/Project/edit"
+	"github.com/anaassss/Project/history"
 	"github.com/anaassss/Project/markov"
 )
 
@@ -56,10 +57,12 @@ func menu(in io.Reader, out io.Writer, settingsPath string) error {
 			err = s.settingsScreen()
 		case "6":
 			err = s.clear()
+		case "7":
+			err = s.historyScreen()
 		case "0", "q", "exit", "quit":
 			return nil
 		default:
-			fmt.Fprintln(out, "Choose 1-6, or 0 to exit.")
+			fmt.Fprintln(out, "Choose 1-7, or 0 to exit.")
 			continue
 		}
 		if errors.Is(err, io.EOF) {
@@ -83,6 +86,7 @@ func (s *session) printMenu() {
   4 - Knowledge info
   5 - Settings
   6 - Clear own knowledge
+  7 - History (usernames never given twice)
   0 - Exit
 `, training)
 }
@@ -201,7 +205,7 @@ func (s *session) edit() error {
 		return err
 	}
 	opts := edit.Options{Max: perName, AllowKnown: s.cfg.AllowKnown, MinLen: minLen, MaxLen: maxLen, Unique: s.cfg.Unique}
-	summary, err := editFile(models, path, opts, s.cfg.Seed, ".", s.out)
+	summary, err := editFile(models, path, opts, s.cfg.Seed, ".", s.out, s.cfg.history())
 	if err != nil {
 		return err
 	}
@@ -294,19 +298,19 @@ func (s *session) generate() error {
 	}
 	c := s.cfg
 	p := startProgress(s.out, "Generating", int64(c.GenCount))
-	names, err := generateFrom(models, c.GenCount, markov.GenerateOptions{
+	names, skipped, err := generateNew(models, c.GenCount, markov.GenerateOptions{
 		MinLen:      c.GenMinLen,
 		MaxLen:      c.GenMaxLen,
 		Temperature: c.GenTemp,
 		Order:       c.GenOrder,
 		AllowKnown:  c.AllowKnown,
-	}, c.Unique, orRandom(c.Seed), func(found int) { p.done.Store(int64(found)) })
+	}, c.Unique, orRandom(c.Seed), c.history(), nil, func(found int) { p.done.Store(int64(found)) })
 	elapsed := p.end(err == nil)
 	if err != nil {
 		return err
 	}
 	if len(names) == 0 {
-		fmt.Fprintln(s.out, "No new usernames found. Train on more usernames, or raise Creativity in Settings.")
+		fmt.Fprintf(s.out, "No new usernames found%s. Train on more usernames, or raise Creativity in Settings.\n", skippedNote(skipped))
 		return nil
 	}
 
@@ -322,7 +326,10 @@ func (s *session) generate() error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(s.out, "Saved %s new usernames to %s in %s\n", formatCount(len(names)), out, formatDuration(elapsed))
+	if err := c.history().remember(names); err != nil {
+		return err
+	}
+	fmt.Fprintf(s.out, "Saved %s new usernames to %s in %s%s\n", formatCount(len(names)), out, formatDuration(elapsed), skippedNote(skipped))
 	fmt.Fprintf(s.out, "  %s", strings.Join(names[:min(10, len(names))], ", "))
 	if len(names) > 10 {
 		fmt.Fprint(s.out, ", ...")
@@ -370,6 +377,61 @@ func (s *session) clear() error {
 	s.m = nil
 	fmt.Fprintln(s.out, "Own knowledge cleared.")
 	return nil
+}
+
+// historyScreen shows the history and lets the user import into it or
+// clear it.
+func (s *session) historyScreen() error {
+	for {
+		fmt.Fprintln(s.out, "\nHistory: usernames given before are never given again")
+		if err := describeHistory(s.out, s.cfg.HistoryFile); err != nil {
+			return err
+		}
+		if !s.cfg.HistoryOn {
+			fmt.Fprintln(s.out, "  It is off: turn it on in 5 - Settings.")
+		}
+		same := "different digits make a new name (john.smith92, john.smith93)"
+		if s.cfg.SameDigits {
+			same = "a name with other digits counts as given (john.smith92 = john.smith93)"
+		}
+		fmt.Fprintf(s.out, "  Now          %s\n", same)
+		fmt.Fprint(s.out, "  1 - Add a list of usernames already given (any size)\n  2 - Clear history\n  0 - Back\n")
+		answer, err := s.ask("> ")
+		if err != nil {
+			return err
+		}
+		switch answer {
+		case "", "0":
+			return nil
+		case "1":
+			path, err := s.askPath("File: ")
+			if err != nil {
+				return err
+			}
+			summary, err := importHistory(s.cfg.HistoryFile, []string{path}, s.out)
+			if err != nil {
+				fmt.Fprintln(s.out, "Error:", err)
+				continue
+			}
+			fmt.Fprintln(s.out, summary)
+			fmt.Fprintln(s.out, "You can delete that file now if you only kept it to avoid repeats.")
+		case "2":
+			answer, err := s.ask("This forgets every username given before, so they can be given again. Type yes to confirm: ")
+			if err != nil {
+				return err
+			}
+			if strings.ToLower(answer) != "yes" {
+				fmt.Fprintln(s.out, "Nothing cleared.")
+				continue
+			}
+			if err := history.Clear(s.cfg.HistoryFile); err != nil {
+				return err
+			}
+			fmt.Fprintln(s.out, "History cleared.")
+		default:
+			fmt.Fprintln(s.out, "Choose 1, 2 or 0.")
+		}
+	}
 }
 
 // ask prints prompt and returns the trimmed line typed. It returns io.EOF only

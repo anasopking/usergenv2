@@ -8,6 +8,7 @@
 package main
 
 import (
+	"bufio"
 	"errors"
 	"flag"
 	"fmt"
@@ -32,6 +33,7 @@ Usage:
   usergen edit     [flags] FILE      edit each username in FILE; saves edited_<count>.txt
   usergen generate [flags]           generate new usernames from the saved model
   usergen stats    [flags]           show what the saved model has learned
+  usergen history  import|stats|clear  usernames given before, never given again
 
 Garbage usernames (emails, IDs, keyboard mashes, placeholders like [deleted],
 and so on) are never learned and never generated.
@@ -57,6 +59,8 @@ func main() {
 		err = generate(args)
 	case "stats":
 		err = stats(args)
+	case "history":
+		err = historyCommand(args)
 	case "-h", "-help", "--help", "help":
 		fmt.Print(usage)
 		return
@@ -110,6 +114,7 @@ func generate(args []string) error {
 	allowKnown := flags.Bool("allow-known", false, "allow usernames that appear in the training data")
 	know := flags.String("knowledge", bothKnowledge, "knowledge to generate from: own, claude or both")
 	unique := flags.Bool("unique", true, uniqueUsage)
+	hist := historyFlags(flags)
 	flags.Parse(args)
 
 	own, err := ownOrNil(*modelPath)
@@ -123,21 +128,29 @@ func generate(args []string) error {
 	if note != "" {
 		fmt.Fprintln(os.Stderr, note)
 	}
-	names, err := generateFrom(models, *n, markov.GenerateOptions{
+	names, skipped, err := generateNew(models, *n, markov.GenerateOptions{
 		MinLen:      *minLen,
 		MaxLen:      *maxLen,
 		Temperature: *temp,
 		Order:       *order,
 		AllowKnown:  *allowKnown,
-	}, *unique, orRandom(*seed), nil)
+	}, *unique, orRandom(*seed), hist(), terminalOrNil(os.Stderr), nil)
 	if err != nil {
 		return err
 	}
+	w := bufio.NewWriter(os.Stdout)
 	for _, name := range names {
-		fmt.Println(name)
+		w.WriteString(name)
+		w.WriteByte('\n')
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	if err := hist().remember(names); err != nil {
+		return err
 	}
 	if len(names) < *n {
-		fmt.Fprintf(os.Stderr, "usergen: only found %d new usernames; train on more names, lower -order, or raise -temp\n", len(names))
+		fmt.Fprintf(os.Stderr, "usergen: only found %d new usernames%s; train on more names, lower -order, or raise -temp\n", len(names), skippedNote(skipped))
 	}
 	return nil
 }

@@ -36,6 +36,9 @@ type settings struct {
 	AllowKnown   bool    `json:"allow_known"`
 	Unique       bool    `json:"unique_style"` // see edit.Options.Unique
 	Seed         uint64  `json:"seed"`         // 0 means random each time
+	HistoryOn    bool    `json:"history"`      // skip and remember usernames given before
+	SameDigits   bool    `json:"same_digits"`  // john.smith92 counts as given once john.smith93 is
+	HistoryFile  string  `json:"history_file"` // where the history is kept
 }
 
 func defaultSettings() settings {
@@ -51,6 +54,8 @@ func defaultSettings() settings {
 		GenMaxLen:    16,
 		GenTemp:      1,
 		Unique:       true,
+		HistoryOn:    true,
+		HistoryFile:  defaultHistory,
 	}
 }
 
@@ -85,6 +90,8 @@ func (c settings) validate() error {
 		return fmt.Errorf("creativity must be above 0 and at most %g", maxTemp)
 	case c.GenOrder < 0 || c.GenOrder > markov.MaxOrder:
 		return fmt.Errorf("generate context length must be 0-%d", markov.MaxOrder)
+	case c.HistoryFile == "":
+		return errors.New("history file must not be empty")
 	}
 	return nil
 }
@@ -250,6 +257,17 @@ var options = []option{
 			return nil
 		},
 	},
+	boolOption("History", "Skip usernames given before", func(c *settings) *bool { return &c.HistoryOn }),
+	boolOption("History", "Same name with other digits counts as given", func(c *settings) *bool { return &c.SameDigits }),
+	{
+		group: "History",
+		label: "File",
+		show:  func(c *settings) string { return c.HistoryFile },
+		set: func(c *settings, v string) error {
+			c.HistoryFile = cleanPath(v)
+			return nil
+		},
+	},
 }
 
 // settingsScreen lets the user view and change settings until they go back.
@@ -332,4 +350,12 @@ func capitalize(s string) string {
 		return s
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// history is how Edit and Generate use the history under these settings.
+func (c settings) history() historyConfig {
+	if !c.HistoryOn {
+		return historyConfig{SameDigits: c.SameDigits}
+	}
+	return historyConfig{Path: c.HistoryFile, SameDigits: c.SameDigits}
 }
